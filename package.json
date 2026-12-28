@@ -1,0 +1,23 @@
+{
+  "name": "stock-ledger-ai",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-install static HTML Taiwan stock portfolio ledger and AI chart workspace with client-side WebCrypto vault.",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:watch": "node build.mjs --watch",
+    "package:release": "node package_release.mjs",
+    "test:privacy": "node tests/audit_privacy.mjs",
+    "test:updater": "node tests/verify_updater.mjs",
+    "test:vault": "node tests/verify_vault.mjs",
+    "test:engine": "node tests/verify_engine.mjs",
+    "test:analysis": "node tests/verify_analysis_engine.mjs",
+    "test:e2e": "node tests/e2e_suite.mjs",
+    "test": "node tests/audit_privacy.mjs && node tests/verify_updater.mjs && node tests/verify_vault.mjs && node tests/verify_engine.mjs && node tests/verify_analysis_engine.mjs && node tests/e2e_suite.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

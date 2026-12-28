@@ -1,0 +1,41 @@
+# 資安政策（Security Policy）
+
+## 支援版本
+
+| 版本 | 是否提供安全更新 |
+| --- | --- |
+| `1.x`（現行正式版） | 是 |
+| `< 1.0` | 否 |
+
+## 漏洞回報管道
+
+若您發現任何安全弱點（例如 XSS、CSP 繞過、金庫加解密 flaws、跨分頁 IPC 問題或個資洩漏風險），請**不要**直接公開開立 Issue，請先寄信至：
+
+- **Email**：`alan210@gmail.com`
+- **主旨建議**：`[Security] stock-ledger-ai 簡短說明`
+
+請盡可能附上重現步驟、瀏覽器版本、開啟方式（`file://` 或本機 `http://`）與影響範圍。收到後會盡速確認並回覆修補時程。
+
+## 安全模型與已知設計權衡（1B 決策揭露）
+
+1. **零後端與零遙測**
+   - 本工具為純靜態 HTML，沒有自有後端伺服器、不植入任何分析追蹤碼或遙測回傳。
+   - 所有敏感帳務、筆記與 API Key 皆在瀏覽器本機透過 WebCrypto（主密碼採 `PBKDF2-SHA256` 600,000 次迭代 + `AES-256-GCM`；緊急救援金鑰封裝採獨立 `PBKDF2-SHA256` 200,000 次迭代 + `AES-256-GCM` AAD 綁定）加密保存。
+
+2. **Session 解鎖態與 `sessionStorage`（1B 決策揭露）**
+   - `sessionOnlyKeys`（如記憶體級解鎖態金鑰）僅存放於當前分頁 JS 記憶體。
+   - `sessionWrap`（用於免重輸密碼之包覆金鑰）會暫存於單分頁 `sessionStorage`，以支援同一分頁內透過 Dock 切頁與 `F5` 重新整理時維持解鎖狀態；關閉該分頁或瀏覽器後會自動清除。
+   - 若於公用或共用電腦使用，請務必在離開前點擊「**立即上鎖**」並關閉分頁。
+
+3. **`file://` 受信任子視窗 IPC 與獨立 Origin `http(s)://` 威脅模型**
+   - 直接雙擊 `file://` 開啟時，為支援跨分頁免重輸密碼，子視窗會與 `window.opener` 進行一次性隨機 nonce 記憶體級交握；僅在受信任的同源／`file://` 關聯視窗下接受，並由接收端以本地密文實際 AES-GCM 解密驗章後才會解鎖。
+   - 若使用者自行將靜態檔架設於 `http(s)://` 獨立 Origin，請確保啟用 HTTPS 並限制存取來源，避免與不信任的網頁共用同一 Origin（`localStorage` / `sessionStorage` 為 Origin 層級隔離）。
+   - 嚴格 CSP 白名單已限制僅能載入本機腳本與樣式，並僅允許連線至清單內公開金融 API 與使用者自選 LLM 端點；禁止外部 CDN script / stylesheet。
+
+4. **唯讀版本檢查與零自我覆寫原則**
+   - `index.html` 與 `guide.html` 維持 `connect-src 'none'`（零外連）。
+   - `stock.html` 與 `analysis.html` 僅額外放行 `https://api.github.com` 供唯讀查詢最新公開 Release 版號（12 小時快取 + `If-None-Match` ETag，不傳送任何帳務或本機識別資料）。
+   - 所有更新下載連結強制白名單校驗（僅允許目標 Repo 的 `https://github.com/HUNGCHIHMING/stock-ledger-ai/releases` 路徑，由 `src/shared/version.js` 單一設定來源控制），且**絕不自動下載或覆寫本機程式碼**；更新一律由使用者先備份 `.vault.enc` 後手動下載 ZIP（可比對 `checksums.txt` SHA-256）覆蓋更新。
+
+5. **金鑰與備份提醒**
+   - 匯報 bug 或提交 PR 時，請勿附上真實 `.vault.enc`、緊急救援金鑰檔（`twstock_recovery_kit_*.txt`）、明文匯出備份／交易檔（JSON/CSV/TSV/XLSX/ODS/MD）、API Key 或截圖中的個人資產數字。

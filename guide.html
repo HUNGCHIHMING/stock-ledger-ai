@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>新手操作指引 — 台股資產日誌 · AI 分析</title>
+  <script src="js/theme-init.bundle.js"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="js/vault.bundle.js"></script>
+  <script defer src="js/guide.bundle.js"></script>
+  <script defer src="plugins/local.bundle.js"></script>
+</head>
+<body class="entry-bg text-slate-100 min-h-screen antialiased">
+  <main class="page-container guide-page">
+    <section class="guide-header-card">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="guide-hero-kicker">操作手冊・安全與跨平台指南</div>
+          <h1 class="entry-hero-title" style="font-size: clamp(1.45rem, 1.15rem + 0.7vw, 2.05rem);">新手操作指引</h1>
+          <p class="entry-hero-subtitle" style="margin-top: 8px; max-width: 44rem; line-height: 1.7;">
+            純靜態 HTML・零安裝・雙擊 <span class="guide-inline-code">index.html</span> 即開即用。以下為操作步驟、瀏覽器提醒與授權資源集中說明。
+          </p>
+        </div>
+        <a id="linkGuideBackEntry" href="index.html" class="entry-btn-secondary">← 首頁</a>
+      </div>
+    </section>
+
+    <nav class="guide-toc-nav" aria-label="章節快速導覽">
+      <a href="#guideStepsSection" class="guide-toc-pill">🚀 快速上手</a>
+      <a href="#guideBackupCompareSection" class="guide-toc-pill">🔄 備份與跨平台匯出</a>
+      <a href="#guideInfoFooter" class="guide-toc-pill">⚖️ 版本與授權</a>
+      <a href="#guideResourcesAnchor" class="guide-toc-pill">📦 套件與資料來源</a>
+    </nav>
+
+    <section class="guide-notice-banner">
+      <div class="guide-notice-title">五大瀏覽器相容性提醒</div>
+      <p class="guide-notice-body">
+        <strong>Chrome / Edge / Brave / Firefox / Safari</strong> 皆可正常使用（內建儲存層自動降級、無壓縮加密與下載備份保護，避免無痕或受限環境白屏）。
+        建議優先使用 <strong>Chrome / Edge / Brave</strong>，可享「靜默自動覆寫 <span class="guide-inline-code">.vault.enc</span> 備份檔」與「跨分頁免重輸密碼」完整體驗。
+      </p>
+    </section>
+
+    <section id="guideStepsSection" class="guide-section-block">
+      <div class="guide-section-head">
+        <h2 class="guide-section-title">快速上手步驟</h2>
+        <p class="guide-section-sub">依序完成這幾個步驟，即可安全記帳、匯入明細並啟用 AI 分析。</p>
+      </div>
+      <div id="guideStepsList" class="guide-steps-grid"></div>
+    </section>
+
+    <section id="guideBackupCompareSection" class="guide-footer-card">
+      <div class="guide-section-head">
+        <h2 class="guide-section-title">.vault.enc 加密備份 vs. 明文跨平台匯出對照表</h2>
+        <p class="guide-section-sub">
+          系統同時提供「完整加密備份（含 API 金鑰）」與「明文跨平台匯出（不含金鑰）」，請依使用場景選擇合適格式。
+        </p>
+      </div>
+      <div class="guide-table-wrap">
+        <table class="guide-table guide-table-aligned">
+          <colgroup>
+            <col style="width: 22%;" />
+            <col style="width: 42%;" />
+            <col style="width: 36%;" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>比較項目</th>
+              <th><span class="guide-th-badge is-enc">🔒 加密整包</span> <span class="guide-th-sub">.vault.enc</span></th>
+              <th><span class="guide-th-badge is-plain">📄 明文跨平台</span> <span class="guide-th-sub">.json / .xlsx / .ods / .csv / .md</span></th>
+            </tr>
+          </thead>
+          <tbody id="guideBackupCompareBody"></tbody>
+        </table>
+      </div>
+
+      <div class="guide-subsection-head">
+        <h3 class="guide-subsection-title">跨平台匯出格式與匯回方式一覽</h3>
+        <p class="guide-subsection-sub">所有匯出格式皆對齊下方匯回管道，避免備份後匯不進。</p>
+      </div>
+      <div class="guide-table-wrap" style="margin-bottom: 0;">
+        <table class="guide-table guide-table-aligned">
+          <colgroup>
+            <col style="width: 22%;" />
+            <col style="width: 42%;" />
+            <col style="width: 36%;" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>格式</th>
+              <th>涵蓋內容與適用軟體</th>
+              <th>對應匯回／還原方式</th>
+            </tr>
+          </thead>
+          <tbody id="guideExportFormatsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer id="guideInfoFooter" class="guide-footer-card">
+      <div class="flex flex-wrap items-center justify-between gap-3" style="margin-bottom: 18px;">
+        <h2 class="guide-section-title" style="margin: 0;">版本資訊、授權聲明與公開資源清單</h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="guideFooterVersion" class="pill-badge pill-version">v1.0.0</span>
+          <span id="guideFooterBuildDate" class="pill-badge font-mono">最後編譯：--</span>
+          <span id="guideFooterAuthor" class="pill-badge">開發者：Alan</span>
+          <a id="guideFooterEmail" href="mailto:alan210@gmail.com" class="pill-badge font-mono" style="text-decoration: none;">alan210@gmail.com</a>
+        </div>
+      </div>
+
+      <div class="guide-license-grid">
+        <div class="guide-subcard is-license">
+          <div class="font-bold text-sky-300" style="margin-bottom: 6px;"><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">Apache License 2.0</a></div>
+          <div>
+            Copyright (c) 2026 <strong id="guideLicenseOwner">Alan</strong>
+            (<a id="guideLicenseEmail" href="mailto:alan210@gmail.com" class="text-sky-300">alan210@gmail.com</a>)<br />
+            允許自由使用、修改與散佈，並含明確專利授權、商標排除與免責條款；再散佈須保留原始版權、授權條文與 <span class="guide-inline-code">NOTICE</span> 聲明。
+          </div>
+        </div>
+        <div class="guide-subcard is-ai">
+          <div class="font-bold guide-ai-dev-title" style="margin-bottom: 6px;">AI 協助開發聲明</div>
+          <div>
+            由開發者主導架構設計、需求規格制定、功能審核與實測驗證，並由 AI 協助程式碼撰寫、重構最佳化與自動化測試建置。
+          </div>
+        </div>
+        <div class="guide-subcard is-disclaimer">
+          <div class="font-bold text-amber-300" style="margin-bottom: 6px;">金融與資安免責聲明</div>
+          <div>
+            本專案僅供個人投資帳務紀錄、技術指標計算與學習研究參考，不構成投資建議或買賣邀約；交易風險自負，請妥善保管主密碼與 <span class="guide-inline-code">.vault.enc</span> 加密備份檔。
+          </div>
+        </div>
+      </div>
+
+      <div id="guideResourcesAnchor" class="guide-subsection-head" style="margin-top: 6px;">
+        <h3 class="guide-subsection-title">第三方開源套件</h3>
+      </div>
+      <div class="guide-table-wrap">
+        <table class="guide-table">
+          <colgroup>
+            <col style="width: 30%;" />
+            <col style="width: 28%;" />
+            <col style="width: 15%;" />
+            <col style="width: 27%;" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>套件</th>
+              <th>用途</th>
+              <th>授權條款</th>
+              <th>備註</th>
+            </tr>
+          </thead>
+          <tbody id="guideVendorTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="guide-subsection-head">
+        <h3 class="guide-subsection-title">公開網路資料與外部 API 來源</h3>
+      </div>
+      <div class="guide-table-wrap" style="margin-bottom: 14px;">
+        <table class="guide-table">
+          <colgroup>
+            <col style="width: 30%;" />
+            <col style="width: 28%;" />
+            <col style="width: 42%;" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>服務 / 網域</th>
+              <th>用途</th>
+              <th>授權 / 使用提醒</th>
+            </tr>
+          </thead>
+          <tbody id="guideDataSourceTableBody"></tbody>
+        </table>
+      </div>
+
+      <p class="guide-footer-note">
+        本工具無任何自有後端伺服器，也不使用任何第三方 CORS 代理轉發敏感資料。所有個人帳務、金鑰與備註僅加密存放於使用者本機瀏覽器與個人備份檔中。
+      </p>
+    </footer>
+  </main>
+</body>
+</html>

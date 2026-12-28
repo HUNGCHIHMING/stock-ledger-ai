@@ -1,0 +1,31 @@
+stock-ledger-ai
+Copyright 2026 Alan (alan210@gmail.com)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file in the repository root for the full license text.
+
+---
+
+AI 協助開發聲明：
+本專案由開發者（Alan）主導架構設計、需求規格制定、功能審核與實測驗證，
+並由 AI 協助程式碼撰寫、重構最佳化與自動化測試建置。
+
+金融與資安免責聲明：
+本專案僅供個人投資帳務紀錄、技術指標計算與學習研究參考，不構成任何投資建議
+或買賣邀約；交易風險自負。請妥善保管主密碼與 .vault.enc 加密備份檔。
+
+---
+
+Third-Party Notices:
+
+TradingView Lightweight Charts™
+Copyright (c) 2024 TradingView, Inc. https://www.tradingview.com/
+
+This product includes software developed at TradingView, Inc.
+(https://www.tradingview.com/).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0

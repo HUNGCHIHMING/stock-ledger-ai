@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src https://api.finmindtrade.com https://ess.api.cnyes.com https://ws.api.cnyes.com https://openapi.twse.com.tw https://www.twse.com.tw https://mis.twse.com.tw https://www.tpex.org.tw https://query1.finance.yahoo.com https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com https://api.github.com http://localhost:11434 http://127.0.0.1:11434; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>台股持股帳務與績效總管</title>
+  <script src="js/theme-init.bundle.js"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="vendor/chart.umd.min.js"></script>
+  <script defer src="vendor/xlsx.full.min.js"></script>
+  <script defer src="js/vault.bundle.js"></script>
+  <script defer src="data.example.js"></script>
+  <script defer src="data.local.js"></script>
+  <script defer src="js/portfolio.bundle.js"></script>
+  <script defer src="js/dock.bundle.js"></script>
+  <script defer src="plugins/local.bundle.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-slate-100 min-h-screen antialiased transition-colors duration-150">
+  <!-- 頂部導覽與全域工具列 -->
+  <header class="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0f172a]/90 backdrop-blur">
+    <div class="app-shell-container mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center text-white font-bold shadow-sm">
+          台
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight">台股持股帳務與績效總管</h1>
+          </div>
+          <p id="headerMetaSubtitle" class="text-xs text-slate-500 dark:text-slate-400">資料基準：-- ｜ 快捷鍵：<kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">/</kbd> 搜尋 <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">N</kbd> 記帳</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- 成本計算法雙模式切換 -->
+        <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" role="group" aria-label="成本計算法">
+          <button id="btnCostAvg" type="button" data-cost-mode="avg" class="px-2.5 py-1.5 rounded-md font-medium transition">移動平均</button>
+          <button id="btnCostFifo" type="button" data-cost-mode="fifo" class="px-2.5 py-1.5 rounded-md font-medium transition">FIFO 先進先出</button>
+        </div>
+
+        <button id="btnFetchPrices" type="button" title="開啟頁面時已自動抓取庫存最新價並記錄今日淨值快照；點此可於盤中手動重新更新"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">
+          <span>⚡ 更新股價並快照</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 主分頁導覽 -->
+    <div class="app-shell-container mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto border-t border-slate-100 dark:border-slate-800/70">
+      <button type="button" data-tab="dashboard" class="main-tab px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap">總覽儀表板</button>
+      <button type="button" data-tab="stocks" class="main-tab px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap">股票總表與明細</button>
+      <button type="button" data-tab="daytrade" class="main-tab px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap">當沖戰績分析</button>
+      <button type="button" data-tab="ledger" class="main-tab px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap">新增交易與每月繳款</button>
+    </div>
+  </header>
+
+  <!-- Toast 訊息區（確保永遠高於抽屜與彈窗） -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- 主內容區 -->
+  <main class="app-shell-container mx-auto px-4 sm:px-6 py-5">
+    <!-- ==================== TAB 1: 總覽儀表板 ==================== -->
+    <section id="tab-dashboard" class="tab-panel space-y-5">
+      <!-- 自動更新即時行情狀態列 -->
+      <div id="dashboardPriceSyncBanner" class="dashboard-price-sync-banner hidden" role="status" aria-live="polite">
+        <span class="dashboard-price-sync-spinner" aria-hidden="true"></span>
+        <span id="dashboardPriceSyncText">正在抓取最新行情並重算總覽，請稍候…</span>
+      </div>
+
+      <!-- KPI 摘要卡片 -->
+      <div id="kpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"></div>
+
+      <!-- 今日 vs 昨日 / 週五 vs 上週五 淨值差異卡片 -->
+      <div id="navDeltaStrip" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+
+      <!-- 圖表 1: 資產淨值與淨獲利走勢 + 回撤 -->
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <h2 class="text-base font-bold">資產總淨值與累積獲利走勢圖</h2>
+              <span id="mddBadge" class="text-xs px-2.5 py-0.5 rounded-full border font-medium tabular-nums">最大回撤 --</span>
+            </div>
+            <p id="navChartSubtitle" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">結合歷年淨值紀錄與後續淨值快照（右軸可疊加歷史回撤 %）</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 cursor-pointer select-none">
+              <input id="chkShowDrawdown" type="checkbox" class="rounded text-amber-500 focus:ring-0" checked />
+              <span>疊加回撤曲線</span>
+            </label>
+            <div id="navRangeBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <button type="button" data-range="3M" class="nav-range-btn px-2 py-1 rounded-md">3M</button>
+              <button type="button" data-range="6M" class="nav-range-btn px-2 py-1 rounded-md">6M</button>
+              <button type="button" data-range="1Y" class="nav-range-btn px-2 py-1 rounded-md">1Y</button>
+              <button type="button" data-range="3Y" class="nav-range-btn px-2 py-1 rounded-md">3Y</button>
+              <button type="button" data-range="ALL" class="nav-range-btn px-2 py-1 rounded-md">ALL</button>
+            </div>
+          </div>
+        </div>
+        <div class="relative h-[320px] sm:h-[360px]">
+          <canvas id="chartNavHistory"></canvas>
+        </div>
+      </div>
+
+      <!-- 圖表 2 & 圖表 4 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- 圖表 2: 持倉配置比例 -->
+        <div class="lg:col-span-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-base font-bold">目前持倉配置比例</h2>
+                <button id="btnOpenEtfWeights" type="button" class="hidden text-[11px] px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-sky-400 transition">⚙ ETF 成分股比例</button>
+              </div>
+              <p id="allocSubtitle" class="text-xs text-slate-500 dark:text-slate-400">持股市值與資金配置結構</p>
+            </div>
+            <div id="allocModeBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <button type="button" data-alloc="stock" class="alloc-mode-btn px-2 py-1 rounded-md">依個股</button>
+              <button type="button" data-alloc="category" class="alloc-mode-btn px-2 py-1 rounded-md">依類別</button>
+              <button type="button" data-alloc="cash" class="alloc-mode-btn px-2 py-1 rounded-md">含帳上現金</button>
+              <button type="button" data-alloc="lookthrough" class="alloc-mode-btn px-2 py-1 rounded-md">穿透 ETF</button>
+            </div>
+          </div>
+          <div id="concentrationWarning" class="hidden mb-2 text-xs px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400"></div>
+          <div class="relative h-[280px] flex-1">
+            <canvas id="chartAllocation"></canvas>
+          </div>
+        </div>
+
+        <!-- 圖表 4: 年度/月度現金股利與已實現損益堆疊圖 -->
+        <div class="lg:col-span-7 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-base font-bold">現金股利與已實現損益趨勢</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">拆解歷年／歷月現金股利、波段價差與當沖淨損益</p>
+            </div>
+            <div id="realizedPeriodBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <button type="button" data-period="year" class="period-btn px-2.5 py-1 rounded-md">按年度</button>
+              <button type="button" data-period="month" class="period-btn px-2.5 py-1 rounded-md">按月份(近24月)</button>
+            </div>
+          </div>
+          <div class="relative h-[290px] flex-1">
+            <canvas id="chartRealizedTrend"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- 圖表 3: 個股累計總損益排行榜 -->
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h2 class="text-base font-bold">個股累計總損益排行榜</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">正收益為紅色向右、負收益為綠色向左（含已實現＋未實現＋股利）</p>
+          </div>
+          <div id="rankScopeBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <button type="button" data-scope="all" class="rank-scope-btn px-2.5 py-1 rounded-md">全部標的</button>
+            <button type="button" data-scope="holding" class="rank-scope-btn px-2.5 py-1 rounded-md">僅看目前持股</button>
+          </div>
+        </div>
+        <div id="chartRankWrap" class="relative h-[420px]">
+          <canvas id="chartPnlRank"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 股票總表與明細檢視 ==================== -->
+    <section id="tab-stocks" class="tab-panel hidden space-y-4">
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <button type="button" id="btnFilterHolding" class="px-3 py-1.5 rounded-md font-medium transition">僅看目前持股</button>
+              <button type="button" id="btnFilterAllStocks" class="px-3 py-1.5 rounded-md font-medium transition">顯示全部（含已出清）</button>
+            </div>
+            <select id="selectCategoryFilter" class="text-xs rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <option value="ALL">全部分類</option>
+            </select>
+            <div class="relative">
+              <input id="inputStockSearch" type="text" placeholder="搜尋代號 / 股名 / 展望... (/)"
+                class="text-xs w-60 sm:w-72 rounded-lg pl-3 pr-8 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+              <button id="btnClearStockSearch" type="button" class="hidden absolute right-2 top-1.5 text-slate-400 hover:text-slate-200 text-xs">✕</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnOpenDivInferFromStocks" type="button"
+              class="text-xs px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 text-sky-400 border border-sky-500/40 font-medium transition">
+              ✨ 推算歷史配息配股
+            </button>
+            <button id="btnToggleOfflineImport" type="button"
+              class="text-xs px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition">
+              📥 離線收盤 CSV / JSON 匯入
+            </button>
+            <button id="btnOpenClearHistoryFromStocks" type="button"
+              class="text-xs px-3 py-1.5 rounded-lg bg-rose-600/15 hover:bg-rose-600/25 text-rose-400 border border-rose-500/35 font-medium transition">
+              🗑 清除紀錄
+            </button>
+          </div>
+        </div>
+
+        <!-- 折疊離線收盤價匯入區 -->
+        <div id="offlineImportPanel" class="hidden rounded-xl border border-dashed border-sky-500/50 bg-sky-500/5 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold">收盤價離線檔案匯入（免 Proxy 備援）</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">支援拖曳證交所 CSV/JSON、櫃買中心 CSV/JSON，或本機執行 <code class="px-1 rounded bg-slate-200 dark:bg-slate-800">update_prices.bat</code>（Windows）／<code class="px-1 rounded bg-slate-200 dark:bg-slate-800">update_prices.command</code>（macOS）／<code class="px-1 rounded bg-slate-200 dark:bg-slate-800">update_prices.sh</code> 或 <code class="px-1 rounded bg-slate-200 dark:bg-slate-800">update_prices.py</code>（Linux）產出的 <code class="px-1 rounded bg-slate-200 dark:bg-slate-800">prices.json</code>。</p>
+            </div>
+            <div class="flex flex-wrap gap-2 text-xs">
+              <a href="https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL" target="_blank" rel="noopener"
+                class="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-sky-500">↗ 下載 TWSE 上市收盤 JSON</a>
+              <a href="https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes" target="_blank" rel="noopener"
+                class="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-sky-500">↗ 下載 TPEx 上櫃收盤 JSON</a>
+              <a href="https://www.twse.com.tw/zh/trading/historical/mi-index.html" target="_blank" rel="noopener"
+                class="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-sky-500">↗ TWSE 每日收盤行情網頁</a>
+            </div>
+          </div>
+          <label id="priceDropZone"
+            class="flex flex-col items-center justify-center py-6 px-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-sky-500 bg-white/60 dark:bg-slate-900/50 cursor-pointer transition text-center">
+            <span class="text-sm font-medium">將 CSV / JSON 收盤檔案拖曳到此處，或點擊選擇檔案</span>
+            <span class="text-xs text-slate-500 dark:text-slate-400 mt-1">可一次選取多個檔案（例如同時匯入上市與上櫃收盤檔）</span>
+            <input id="inputPriceFiles" type="file" accept=".csv,.json,.txt" multiple class="hidden" />
+          </label>
+        </div>
+
+        <p class="text-xs text-slate-500 dark:text-slate-400">
+          提示：點擊「現價」數字可直接修改並即時重算；點擊任一股票列開啟交易明細與配息抽屜，或點「📈 看盤」一鍵跳轉 AI 技術分析系統。
+        </p>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-xs select-none">
+                <th class="py-2.5 px-2 cursor-pointer hover:text-slate-200" data-sort="code">標的 ⇅</th>
+                <th class="py-2.5 px-2">分類</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="currentPrice">現價(可改) ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="shares">持股 ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="avgCost">平均成本 ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="marketValue">帳面淨值 ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="unrealizedPnl">未實現損益 ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="realizedPnl">已實現(含息) ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="totalPnl">累計總損益 ⇅</th>
+                <th class="py-2.5 px-2 text-right cursor-pointer hover:text-slate-200" data-sort="xirr">XIRR <button type="button" class="help-tip-btn" data-help-tip="xirr-stock" aria-label="什麼是 XIRR">?</button> ⇅</th>
+                <th class="py-2.5 px-2 min-w-[180px]">目標價進度與展望摘要</th>
+              </tr>
+            </thead>
+            <tbody id="stockTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 當沖戰績分析 ==================== -->
+    <section id="tab-daytrade" class="tab-panel hidden space-y-5">
+      <!-- 時間範圍篩選列（連動整頁 KPI、圖表與明細） -->
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 px-4 py-3 shadow-sm flex flex-wrap items-center gap-2.5 text-xs">
+        <span class="font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">時間範圍</span>
+        <div id="dtRangeBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+          <button type="button" data-dt-range="ALL" class="dt-range-btn px-2 py-1 rounded-md">全部</button>
+          <button type="button" data-dt-range="MTD" class="dt-range-btn px-2 py-1 rounded-md">本月</button>
+          <button type="button" data-dt-range="3M" class="dt-range-btn px-2 py-1 rounded-md">近3月</button>
+          <button type="button" data-dt-range="YTD" class="dt-range-btn px-2 py-1 rounded-md">今年</button>
+          <button type="button" data-dt-range="1Y" class="dt-range-btn px-2 py-1 rounded-md">近1年</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <input id="dtFilterFrom" type="date" aria-label="起始日期" class="rounded-lg px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs" />
+          <span class="text-slate-400">~</span>
+          <input id="dtFilterTo" type="date" aria-label="結束日期" class="rounded-lg px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs" />
+          <button id="btnClearDtDateFilter" type="button" class="hidden px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700">重設</button>
+        </div>
+        <span id="dtFilterSummaryBadge" class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums ml-auto">全部期間：共 0 筆</span>
+      </div>
+
+      <div id="dtKpiGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- 圖表 5: 當沖標的損益與勝率分佈圖 -->
+        <div class="lg:col-span-8 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+          <div class="mb-3">
+            <h2 class="text-base font-bold">當沖標的損益與勝率分佈圖</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">長條為各股累計當沖淨損益（紅正綠負），橘色折線為該股當沖勝率（%）</p>
+          </div>
+          <div class="relative h-[320px]">
+            <canvas id="chartDayTrade"></canvas>
+          </div>
+        </div>
+
+        <!-- 新增當沖紀錄表單 -->
+        <div class="lg:col-span-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 class="text-base font-bold">新增當沖戰績紀錄</h2>
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]">
+              <button id="btnDtModeSingle" type="button" class="px-2.5 py-1 rounded-md font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs transition">單筆新增</button>
+              <button id="btnDtModeBatch" type="button" class="px-2.5 py-1 rounded-md font-medium text-slate-500 dark:text-slate-400 transition">📥 批次匯入</button>
+            </div>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">若已在「個股買賣明細」入帳，請勾選連動以免重複計算總淨值；支援 Excel / Mac Numbers (.numbers) / LibreOffice (.ods) / CSV / JSON 批次匯入與剪貼簿直接貼上。</p>
+          <form id="formAddDayTrade" class="space-y-3 text-xs">
+            <div>
+              <label class="block text-slate-500 dark:text-slate-400 mb-1">交易日期</label>
+              <input id="dtDate" type="date" required class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="block text-slate-500 dark:text-slate-400 mb-1">股票代號或股名</label>
+              <input id="dtCodeOrName" list="dtStockDatalist" placeholder="例：2330 或 台積電" required
+                class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="block text-slate-500 dark:text-slate-400 mb-1">當沖淨損益（元，負數請加 -）</label>
+              <input id="dtNetPnl" type="number" step="1" required placeholder="例：3500 或 -2800"
+                class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+            </div>
+            <label class="flex items-start gap-2 pt-1 cursor-pointer">
+              <input id="dtLinked" type="checkbox" class="mt-0.5 rounded text-sky-500" />
+              <span class="text-slate-600 dark:text-slate-300">此筆已另記於個股買賣明細（僅做當沖分類統計，不重複加減總淨值）</span>
+            </label>
+            <button type="submit" class="w-full py-2 rounded-lg font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">新增當沖紀錄</button>
+          </form>
+
+          <div id="dtBatchPanel" class="hidden space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <label title="支援 .xlsx / .xls / .ods / .numbers（Mac Numbers 單檔）/ .csv / .tsv / .json" class="px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-300 font-semibold cursor-pointer transition">
+                  📂 選擇試算表 / CSV / JSON
+                  <input id="inputDtBatchFile" type="file" accept=".xlsx,.xls,.csv,.ods,.numbers,.tsv,.json,.txt" class="hidden" />
+                </label>
+                <button id="btnDtBatchPaste" type="button" title="直接讀取剪貼簿（純本機解析，不經任何雲端連結或 API）" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-semibold transition">📋 從剪貼簿貼上</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <a id="btnOpenDtExamples" href="./example/" target="_blank" rel="noopener" title="開啟專案 example/ 範例資料夾，自選 .xlsx / .xls / .ods / .numbers / .csv / .tsv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700">📂 開啟範例資料夾</a>
+              </div>
+            </div>
+            <div>
+              <textarea id="dtBatchText" rows="5" placeholder="從 Google Sheets / Apple Numbers / Excel 直接框選複製貼上，自動辨識 TSV / CSV 分隔與標題列（純本機解析）。&#10;欄位：交易日期,股票代號,股名,當沖淨損益,已含於個股明細,備註"
+                class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[11px] leading-relaxed"></textarea>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300">
+                <input id="chkDtBatchSkipDup" type="checkbox" checked class="rounded text-sky-500" />
+                <span>略過重複紀錄</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <button id="btnDtBatchParse" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 font-medium">🔍 解析預覽</button>
+                <button id="btnDtBatchCommit" type="button" disabled class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-semibold transition">✅ 確認匯入</button>
+              </div>
+            </div>
+            <div id="dtBatchPreview" class="hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 當沖月／年損益趨勢圖 -->
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-base font-bold">當沖月／年損益趨勢圖</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">紅綠長條為當期淨損益（左軸），藍色折線為累計淨損益（右軸，懸停可看筆數與勝率）</p>
+          </div>
+          <div id="dtTrendPeriodBtns" class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <button type="button" data-dt-period="month" class="dt-trend-period-btn px-2.5 py-1 rounded-md">按月份</button>
+            <button type="button" data-dt-period="year" class="dt-trend-period-btn px-2.5 py-1 rounded-md">按年度</button>
+          </div>
+        </div>
+        <div class="relative h-[290px]">
+          <canvas id="chartDayTradeTrend"></canvas>
+        </div>
+      </div>
+
+      <!-- 當沖明細表 -->
+      <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h3 class="text-sm font-bold">歷史當沖明細</h3>
+            <span id="dtTableSubtotal" class="text-xs text-slate-500 dark:text-slate-400 tabular-nums">--</span>
+          </div>
+          <input id="inputDtSearch" type="text" placeholder="篩選代號或股名..."
+            class="text-xs w-52 rounded-lg px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+        </div>
+        <div class="overflow-x-auto max-h-[420px]">
+          <table class="w-full text-xs sm:text-sm text-left border-collapse">
+            <thead class="sticky top-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <tr>
+                <th class="py-2 px-2">日期</th>
+                <th class="py-2 px-2">代號</th>
+                <th class="py-2 px-2">股名</th>
+                <th class="py-2 px-2 text-right">當沖淨損益</th>
+                <th class="py-2 px-2">帳務口徑</th>
+                <th class="py-2 px-2 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="dtTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: 新增交易與每月繳款 ==================== -->
+    <section id="tab-ledger" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- 新增交易／配息表單 -->
+        <div class="lg:col-span-6 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 class="text-base font-bold">新增交易／信用／配息配股</h2>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="btnOpenDivInferFromLedger" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-sky-600/20 hover:bg-sky-600/35 text-sky-400 border border-sky-500/40 transition">✨ 推算歷史配息配股</button>
+              <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]">
+                <button id="btnTxModeSingle" type="button" class="px-2.5 py-1 rounded-md font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs transition">單筆新增</button>
+                <button id="btnTxModeBatch" type="button" class="px-2.5 py-1 rounded-md font-medium text-slate-500 dark:text-slate-400 transition">📥 批次匯入</button>
+              </div>
+            </div>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">支援代號 ⇄ 股名雙向自動帶入（離線全市場字典）；支援現股／融資／融券三倉分離記帳與自動維持率計算。</p>
+          <form id="formAddTx" class="space-y-3 text-xs">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="col-span-2 sm:col-span-1">
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">代號 *</label>
+                <input id="txCode" list="stockDatalist" required placeholder="例: 2330"
+                  class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono uppercase" />
+              </div>
+              <div class="col-span-2 sm:col-span-1">
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">股名 *</label>
+                <input id="txName" list="stockNameDatalist" required placeholder="例: 台積電"
+                  class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">類別</label>
+                <input id="txCategory" value="個股" placeholder="ETF / 個股"
+                  class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">市場別</label>
+                <select id="txMarket" class="w-full rounded-lg px-2.5 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <option value="TWSE">TWSE 上市</option>
+                  <option value="TPEx">TPEx 上櫃</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">交易類型 *</label>
+                <select id="txType" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold">
+                  <option value="買進">買進 (現股)</option>
+                  <option value="賣出">賣出 (現股)</option>
+                  <option value="融資買進">融資買進 (資買)</option>
+                  <option value="融資賣出">融資賣出 (資賣)</option>
+                  <option value="現金償還">現金償還 (現償轉現股)</option>
+                  <option value="融券賣出">融券賣出 (券賣放空)</option>
+                  <option value="融券買進">融券買進 (券買回補)</option>
+                  <option value="配息">配息</option>
+                  <option value="配股">配股</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">交易日期 *</label>
+                <input id="txDate" type="date" required class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              </div>
+              <div class="flex items-end pb-1.5">
+                <label id="wrapTxDayTrade" class="hidden inline-flex items-center gap-1.5 cursor-pointer">
+                  <input id="txIsDayTrade" type="checkbox" class="rounded text-rose-500" />
+                  <span>當沖減半稅率 (0.15%)</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- 買賣欄位 -->
+            <div id="txTradeFields" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div id="wrapTxPrice">
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">成交價格</label>
+                <input id="txPrice" type="number" step="0.01" min="0.01" required placeholder="大於 0" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">股數</label>
+                <input id="txShares" type="number" step="1" min="0" value="1000" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">手續費折數</label>
+                <input id="txDiscount" type="number" step="0.005" min="0" max="1" value="0.18" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">最低手續費</label>
+                <input id="txMinFee" type="number" step="1" min="0" value="20" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+            </div>
+
+            <!-- 配息欄位 -->
+            <div id="txDivFields" class="hidden grid grid-cols-3 gap-3">
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">現金股利總額</label>
+                <input id="txDividend" type="number" step="1" min="0" value="0" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">所得稅 / 補充保費</label>
+                <input id="txIncomeTax" type="number" step="1" min="0" value="0" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">匯款手續費</label>
+                <input id="txWireFee" type="number" step="1" min="0" value="10" class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+            </div>
+
+            <!-- 信用交易欄位（動態顯示） -->
+            <div id="txCreditFields" class="hidden rounded-xl border border-amber-500/35 bg-amber-500/5 p-3 space-y-2">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div id="wrapMarginRatio">
+                  <label id="lblMarginRatio" class="block text-slate-500 dark:text-slate-400 mb-1">融資成數 (%)</label>
+                  <input id="txMarginRatio" type="number" step="1" min="0" max="100" placeholder="60"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapMarginLoan">
+                  <label id="lblMarginLoan" class="block text-slate-500 dark:text-slate-400 mb-1">融資金額 (留空自動算)</label>
+                  <input id="txMarginLoan" type="number" step="1" min="0" placeholder="自動計算"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapMarginRate">
+                  <label class="block text-slate-500 dark:text-slate-400 mb-1">融資年利率 (%)</label>
+                  <input id="txMarginRate" type="number" step="0.01" min="0" value="6.45"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapShortMargin">
+                  <label id="lblShortMargin" class="block text-slate-500 dark:text-slate-400 mb-1">保證金 (留空自動算)</label>
+                  <input id="txShortMargin" type="number" step="1" min="0" placeholder="自動計算"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapShortCollateral">
+                  <label class="block text-slate-500 dark:text-slate-400 mb-1">解凍擔保品</label>
+                  <input id="txShortCollateral" type="number" step="1" min="0" placeholder="自動帶入"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapBorrowFee">
+                  <label class="block text-slate-500 dark:text-slate-400 mb-1">借券費 (留空 0.08%)</label>
+                  <input id="txBorrowFee" type="number" step="1" min="0" placeholder="自動計算"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+                <div id="wrapCreditInterest">
+                  <label id="lblCreditInterest" class="block text-slate-500 dark:text-slate-400 mb-1">利息</label>
+                  <input id="txInterest" type="number" step="1" min="0" placeholder="自動估算"
+                    class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 tabular-nums" />
+                </div>
+              </div>
+              <div id="txCreditCalcHint" class="text-[11px] text-amber-500 dark:text-amber-300 leading-snug"></div>
+            </div>
+
+            <!-- 計算結果可覆寫列 -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">折扣前手續費</label>
+                <input id="txFeeBefore" type="number" step="0.01" class="w-full rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">折扣後手續費</label>
+                <input id="txFee" type="number" step="0.01" class="w-full rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1">證交稅</label>
+                <input id="txTax" type="number" step="0.01" class="w-full rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-slate-500 dark:text-slate-400 mb-1 font-semibold">淨現金流 (買負/賣正)</label>
+                <input id="txNetCashflow" type="number" step="0.01" class="w-full rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-sky-500/50 font-semibold tabular-nums" />
+              </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button id="btnRecalcTxForm" type="button" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">重新試算費用</button>
+              <button type="submit" class="px-5 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm">新增這筆交易</button>
+            </div>
+          </form>
+
+          <div id="txBatchPanel" class="hidden space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <label title="支援 .xlsx / .xls / .ods / .numbers（Mac Numbers 單檔）/ .csv / .tsv / .json" class="px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-300 font-semibold cursor-pointer transition">
+                  📂 選擇試算表 / CSV / JSON
+                  <input id="inputTxBatchFile" type="file" accept=".xlsx,.xls,.csv,.ods,.numbers,.tsv,.json,.txt" class="hidden" />
+                </label>
+                <button id="btnTxBatchPaste" type="button" title="直接讀取剪貼簿（純本機解析，不經任何雲端連結或 API）" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-semibold transition">📋 從剪貼簿貼上</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <a id="btnOpenTxExamples" href="./example/" target="_blank" rel="noopener" title="開啟專案 example/ 範例資料夾，自選 .xlsx / .xls / .ods / .numbers / .csv / .tsv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700">📂 開啟範例資料夾</a>
+              </div>
+            </div>
+            <div>
+              <textarea id="txBatchText" rows="6" placeholder="從 Google Sheets / Apple Numbers / Excel 直接框選複製貼上，自動辨識 TSV / CSV 分隔與標題列（純本機解析）；手續費／證交稅／淨現金流欄留空將自動試算。&#10;也可上傳 .xlsx / .xls / .ods / .numbers（單檔）/ .csv / .json 檔案或 example 範本。"
+                class="w-full rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[11px] leading-relaxed"></textarea>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300">
+                <input id="chkTxBatchSkipDup" type="checkbox" checked class="rounded text-sky-500" />
+                <span>略過重複紀錄（同日／代號／類型／價格／股數／現金流）</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <button id="btnTxBatchParse" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 font-medium">🔍 解析預覽</button>
+                <button id="btnTxBatchCommit" type="button" disabled class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-semibold transition">✅ 確認匯入</button>
+              </div>
+            </div>
+            <div id="txBatchPreview" class="hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2"></div>
+          </div>
+        </div>
+
+        <!-- 每月繳款 & 銀行本金設定 -->
+        <div class="lg:col-span-6 space-y-5">
+          <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
+            <div>
+              <h2 class="text-base font-bold">多筆借款／增貸帳本與每月繳款</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">支援多次借款、增貸與轉貸借新還舊；歷史淨值依實際撥款日入帳，總剩餘貸款自動加總各筆餘額</p>
+            </div>
+
+            <div id="loanSummaryStrip" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums"></div>
+
+            <!-- 新增借款／增貸／轉貸表單 -->
+            <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2.5 text-xs">
+              <div class="font-semibold text-slate-700 dark:text-slate-200">借款／增貸／轉貸紀錄</div>
+              <form id="formAddLoan" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <input id="loanDate" type="date" title="撥款日期" class="rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+                <input id="loanName" type="text" required placeholder="借款名稱（如：信貸A、增貸B）" class="rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+                <input id="loanPrincipal" type="number" step="1" min="1" required placeholder="核貸本金 (元)" class="rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+                <input id="loanNetCashIn" type="number" step="1" min="0" placeholder="實拿現金（留空同本金）" class="rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+                <select id="loanSettledId" title="若為轉貸借新還舊，可選取被結清的舊借款" class="rounded-lg px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <option value="">無（新借款／增貸）</option>
+                </select>
+                <input id="loanNote" type="text" placeholder="備註（利率／期數）" class="rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+                <div class="form-grid-loan-action flex justify-end gap-2">
+                  <button id="btnCancelEditLoan" type="button" class="hidden px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800">取消編輯</button>
+                  <button id="btnSubmitLoan" type="submit" class="px-3.5 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">+ 新增借款</button>
+                </div>
+              </form>
+
+              <div class="overflow-x-auto loan-list-scroll">
+                <table class="w-full text-xs text-left border-collapse">
+                  <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th class="py-1.5 px-2">撥款日</th>
+                      <th class="py-1.5 px-2">名稱</th>
+                      <th class="py-1.5 px-2 text-right">核貸本金</th>
+                      <th class="py-1.5 px-2 text-right">實拿現金</th>
+                      <th class="py-1.5 px-2 text-right">目前餘額</th>
+                      <th class="py-1.5 px-2 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="loanListBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 每月繳款表單 -->
+            <form id="formAddPayment" class="form-grid-mp text-xs">
+              <input id="mpDate" type="date" required class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              <select id="mpLoanId" class="rounded-lg px-2 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"></select>
+              <input id="mpAmount" type="number" step="1" required placeholder="本期繳款金額" class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              <input id="mpBalance" type="number" step="1" placeholder="繳款後該筆餘額" class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              <button type="submit" class="rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white py-1.5">新增繳款</button>
+            </form>
+
+            <div class="overflow-x-auto mp-list-scroll">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="sticky top-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th class="py-2 px-2">日期</th>
+                    <th class="py-2 px-2">對應借款</th>
+                    <th class="py-2 px-2 text-right">繳款金額</th>
+                    <th class="py-2 px-2 text-right">繳款後餘額</th>
+                    <th class="py-2 px-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="mpTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 資金入金／出金管理（自有增資與提領） -->
+          <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold">資金入金／出金管理（自有增資與提領）</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">同步計入帳上現金、總淨值、整體投報率與自有資金 XIRR（不會誤計為純獲利）</p>
+              </div>
+              <span id="capitalFlowSummaryBadge" class="text-xs px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold tabular-nums">累計淨入金 $0</span>
+            </div>
+
+            <form id="formAddCapitalFlow" class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <input id="cfDate" type="date" required class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              <select id="cfType" class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold">
+                <option value="入金">入金（增資）</option>
+                <option value="出金">出金（提領）</option>
+              </select>
+              <input id="cfAmount" type="number" step="1" min="1" required placeholder="金額 (元)" class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+              <input id="cfNote" type="text" placeholder="備註（如：自有資金存入）" class="rounded-lg px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              <button type="submit" class="rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white py-1.5">+ 新增資金紀錄</button>
+            </form>
+
+            <div class="overflow-x-auto max-h-[200px]">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="sticky top-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th class="py-1.5 px-2">日期</th>
+                    <th class="py-1.5 px-2">類型</th>
+                    <th class="py-1.5 px-2 text-right">金額</th>
+                    <th class="py-1.5 px-2">備註</th>
+                    <th class="py-1.5 px-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="cfTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 全年度動態績效統計 -->
+          <div class="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 id="annualStatsTitle" class="text-sm font-bold">全年度績效統計（自動動態計算）</h3>
+              <span class="text-[11px] text-slate-500 dark:text-slate-400">歷史年度取年末快照；年度績效已扣除當年增資</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th class="py-1.5 px-2">年度</th>
+                    <th class="py-1.5 px-2">基準日</th>
+                    <th class="py-1.5 px-2 text-right">年末總淨值</th>
+                    <th class="py-1.5 px-2 text-right">扣除餘款與增資後獲利</th>
+                    <th class="py-1.5 px-2 text-right">當年自有淨入金</th>
+                    <th class="py-1.5 px-2 text-right">年度績效(淨值增減)</th>
+                    <th class="py-1.5 px-2 text-right">年度純獲利增減</th>
+                    <th class="py-1.5 px-2 text-right">年度報酬率</th>
+                    <th class="py-1.5 px-2 text-right">當年實領股利</th>
+                  </tr>
+                </thead>
+                <tbody id="annualStatsBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="stockDatalist"></datalist>
+  <datalist id="stockNameDatalist"></datalist>
+  <datalist id="dtStockDatalist"></datalist>
+
+  <!-- ==================== 個股詳情抽屜 (Drawer) ==================== -->
+  <div id="drawerBackdrop" class="hidden fixed inset-0 z-40 bg-black/55 backdrop-blur-xs"></div>
+  <aside id="stockDrawer" class="fixed top-0 right-0 z-50 h-full w-full max-w-3xl bg-white dark:bg-[#0f172a] border-l border-slate-200 dark:border-slate-800 shadow-2xl transform translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h2 id="drawerTitle" class="text-lg font-bold">--</h2>
+          <span id="drawerMarketBadge" class="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono">--</span>
+          <input id="drawerCategoryInput" type="text" title="自訂標的分類（失焦或按 Enter 儲存）"
+            class="text-xs w-24 px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/30 focus:outline-none focus:ring-1 focus:ring-sky-500" />
+        </div>
+        <div id="drawerSummaryPills" class="flex flex-wrap gap-2 mt-2 text-xs tabular-nums"></div>
+        <div class="flex flex-wrap items-center gap-2 mt-2.5 text-[11px]">
+          <a id="drawerLinkTech" href="analysis.html" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">📈 AI 技術看盤決策</a>
+          <a id="drawerLinkFin" href="analysis.html" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-sky-400 border border-sky-500/30 font-medium transition">📊 財報與 AI 解析</a>
+          <span id="drawerEtfNoFinHint" title="ETF 無單一企業月營收與季度財報" class="hidden px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-500 dark:text-amber-300 border border-amber-500/30 font-medium">🏷️ ETF（無企業財報）</span>
+          <a id="drawerLinkAna" href="analysis.html" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 font-medium transition">📝 基本面與未來展望</a>
+        </div>
+      </div>
+      <button id="btnCloseDrawer" type="button" class="px-2.5 py-1 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕ Esc</button>
+    </div>
+
+    <div class="px-5 border-b border-slate-200 dark:border-slate-800 flex gap-2 text-xs font-medium overflow-x-auto">
+      <button type="button" data-drawer-tab="tx" class="drawer-tab py-2.5 px-3 border-b-2 transition whitespace-nowrap">交易與配息明細</button>
+      <button type="button" data-drawer-tab="dividend" class="drawer-tab py-2.5 px-3 border-b-2 transition whitespace-nowrap">配股配息與預告</button>
+      <button type="button" data-drawer-tab="chart" class="drawer-tab py-2.5 px-3 border-b-2 transition whitespace-nowrap">買賣點位與成本軌跡圖</button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-5 space-y-4">
+      <!-- Drawer Tab 1: 交易明細 -->
+      <div id="drawerPanel-tx" class="drawer-panel space-y-3">
+        <div id="drawerEditTxWrap" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/5 p-3.5 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-sky-400">編輯交易明細</span>
+            <button id="btnCancelEditTx" type="button" class="text-slate-400 hover:text-slate-200">取消</button>
+          </div>
+          <input id="editTxId" type="hidden" />
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div><label class="block text-slate-400 mb-0.5">日期</label><input id="editTxDate" type="date" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700" /></div>
+            <div><label class="block text-slate-400 mb-0.5">類型</label>
+              <select id="editTxType" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+                <option value="買進">買進</option><option value="賣出">賣出</option>
+                <option value="融資買進">融資買進</option><option value="融資賣出">融資賣出</option>
+                <option value="現金償還">現金償還</option>
+                <option value="融券賣出">融券賣出</option><option value="融券買進">融券買進</option>
+                <option value="配息">配息</option><option value="配股">配股</option>
+              </select>
+            </div>
+            <div id="wrapEditTxPrice"><label id="lblEditTxPrice" class="block text-slate-400 mb-0.5">價格</label><input id="editTxPrice" type="number" step="0.01" min="0.01" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div id="wrapEditTxShares"><label id="lblEditTxShares" class="block text-slate-400 mb-0.5">股數</label><input id="editTxShares" type="number" step="1" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div id="wrapEditTxDividend" class="hidden"><label class="block text-slate-400 mb-0.5">現金股利總額</label><input id="editTxDividend" type="number" step="1" min="0" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div><label id="lblEditTxFee" class="block text-slate-400 mb-0.5">手續費</label><input id="editTxFee" type="number" step="0.01" min="0" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div><label id="lblEditTxTax" class="block text-slate-400 mb-0.5">證交稅</label><input id="editTxTax" type="number" step="0.01" min="0" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div><label class="block text-slate-400 mb-0.5">淨現金流</label><input id="editTxNet" type="number" step="0.01" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-sky-500/50 tabular-nums" /></div>
+            <div class="edit-tx-credit-field"><label class="block text-slate-400 mb-0.5">融資金額</label><input id="editTxMarginLoan" type="number" step="1" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div class="edit-tx-credit-field"><label class="block text-slate-400 mb-0.5">融券保證金</label><input id="editTxShortMargin" type="number" step="1" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div class="edit-tx-credit-field"><label class="block text-slate-400 mb-0.5">融券擔保品</label><input id="editTxShortCollateral" type="number" step="1" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div class="edit-tx-credit-field"><label class="block text-slate-400 mb-0.5">利息</label><input id="editTxInterest" type="number" step="1" class="w-full rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            <div class="form-grid-tx-edit-action flex justify-end"><button id="btnSaveEditTx" type="button" class="px-5 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">儲存修改</button></div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <tr>
+                <th class="py-2 px-1.5">日期</th>
+                <th class="py-2 px-1.5">類型</th>
+                <th class="py-2 px-1.5 text-right">價格</th>
+                <th class="py-2 px-1.5 text-right">股數</th>
+                <th class="py-2 px-1.5 text-right">手續費/稅</th>
+                <th class="py-2 px-1.5 text-right">淨現金流</th>
+                <th class="py-2 px-1.5 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="drawerTxBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Drawer Tab 2: 配股配息與預告 -->
+      <div id="drawerPanel-dividend" class="drawer-panel hidden space-y-4 text-xs">
+        <!-- 下次除權息預告卡片 -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 class="text-sm font-bold">下次除權息預告</h3>
+              <span id="divFreqBadge" class="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">--</span>
+              <span id="divStatusBadge" class="px-2 py-0.5 rounded-full border font-semibold">--</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnOpenDivInferFromDrawer" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-400 border border-emerald-500/40 font-medium">✨ 推算補錄此股</button>
+              <button id="btnSyncStockDividends" type="button" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium">🔄 線上同步歷史與預告</button>
+              <button id="btnToggleEditNextDiv" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700">✏️ 編輯預告</button>
+            </div>
+          </div>
+
+          <div id="divNextSummaryGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums"></div>
+          <div id="divNextNote" class="text-slate-500 dark:text-slate-400"></div>
+
+          <!-- 編輯下次除息表單 -->
+          <form id="formEditNextDiv" class="hidden pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div><label class="block text-slate-400 mb-0.5">配息頻率</label><input id="nextDivFreq" type="text" placeholder="季配 / 半年配 / 年配" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" /></div>
+              <div><label class="block text-slate-400 mb-0.5">公告狀態</label>
+                <select id="nextDivStatus" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+                  <option value="已公告">已公告</option><option value="預估">預估</option><option value="待公告">待公告</option>
+                </select>
+              </div>
+              <div><label class="block text-slate-400 mb-0.5">除權息交易日</label><input id="nextDivExDate" type="date" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" /></div>
+              <div><label class="block text-slate-400 mb-0.5">股利發放日</label><input id="nextDivPayDate" type="date" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" /></div>
+              <div><label class="block text-slate-400 mb-0.5">現金股利 (元/股)</label><input id="nextDivCash" type="number" step="0.01" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+              <div><label class="block text-slate-400 mb-0.5">股票股利 (元/股)</label><input id="nextDivStock" type="number" step="0.01" value="0" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums" /></div>
+            </div>
+            <div><label class="block text-slate-400 mb-0.5">備註說明</label><input id="nextDivNoteInput" type="text" class="w-full rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" /></div>
+            <div class="flex justify-end gap-2">
+              <button id="btnCancelNextDiv" type="button" class="px-3 py-1 rounded bg-slate-200 dark:bg-slate-800">取消</button>
+              <button type="submit" class="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">儲存預告</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 公開歷史配股配息明細 -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold">公開歷史配股配息紀錄</h3>
+            <span id="divHistUpdatedAt" class="text-[11px] text-slate-400">更新日期：--</span>
+          </div>
+          <form id="formAddDivHistory" class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+            <input id="addDivPeriod" type="text" placeholder="期別(如 2026Q2)" required class="rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+            <input id="addDivExDate" type="date" title="除息日" required class="rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+            <input id="addDivPayDate" type="date" title="發放日" class="rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+            <input id="addDivCash" type="number" step="0.01" placeholder="現金股利" required class="rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+            <input id="addDivStock" type="number" step="0.01" placeholder="股票股利" value="0" class="rounded px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 tabular-nums" />
+            <button type="submit" class="rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-1">+ 新增紀錄</button>
+          </form>
+          <div class="overflow-x-auto max-h-[240px]">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead class="sticky top-0 bg-white dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th class="py-1.5 px-1.5">期別</th>
+                  <th class="py-1.5 px-1.5">除權息日</th>
+                  <th class="py-1.5 px-1.5">發放日</th>
+                  <th class="py-1.5 px-1.5 text-right">現金股利</th>
+                  <th class="py-1.5 px-1.5 text-right">股票股利</th>
+                  <th class="py-1.5 px-1.5 text-right">單次殖利率(依現價)</th>
+                  <th class="py-1.5 px-1.5 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody id="divPublicHistoryBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 本帳戶實領配息/配股明細 -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold">本帳戶歷史實領配股配息明細</h3>
+            <span id="divAccountTotalSummary" class="font-semibold text-sky-400 tabular-nums">--</span>
+          </div>
+          <div class="overflow-x-auto max-h-[200px]">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th class="py-1.5 px-1.5">入帳日</th>
+                  <th class="py-1.5 px-1.5">類型</th>
+                  <th class="py-1.5 px-1.5 text-right">股利總額 / 股數</th>
+                  <th class="py-1.5 px-1.5 text-right">稅費 / 匯費</th>
+                  <th class="py-1.5 px-1.5 text-right">實領淨額</th>
+                </tr>
+              </thead>
+              <tbody id="divAccountActualBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drawer Tab 3: 買賣點位與成本軌跡圖 -->
+      <div id="drawerPanel-chart" class="drawer-panel hidden space-y-3">
+        <p class="text-xs text-slate-500 dark:text-slate-400">
+          紅色 ▲ 買進價 ｜ 綠色 ▼ 賣出價 ｜ 藍色 ● 配息日 ｜ 紫色 ◆ 配股日 ｜ 水平虛線為平均成本、現價、目標價與停損價
+        </p>
+        <div class="relative h-[380px] rounded-xl border border-slate-200 dark:border-slate-800 p-3 bg-slate-50 dark:bg-slate-900/50">
+          <canvas id="chartStockTrajectory"></canvas>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 歷史配息配股推算預覽視窗 ==================== -->
+  <div id="dividendInferModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div class="div-infer-modal-card rounded-2xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold">✨ 推算歷史配息與配股（預覽勾選入帳）</h3>
+          <p id="divInferStatus" class="text-xs text-slate-500 dark:text-slate-400">依除權息交易日前一日收盤多方持股（現股＋融資）精算，並自動比對防重複</p>
+        </div>
+        <button id="btnCloseDivInferModal" type="button" class="px-2.5 py-1 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕ 關閉</button>
+      </div>
+
+      <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs bg-slate-50/70 dark:bg-slate-900/40">
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex items-center gap-1.5">
+            <span>預設匯費</span>
+            <input id="divInferWireFee" type="number" min="0" step="1" value="10" class="w-16 rounded px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 tabular-nums text-right" />
+            <span>元</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input id="divInferHealthIndiv" type="checkbox" checked class="rounded text-sky-500" />
+            <span>個股滿 2 萬扣 2.11% 二代健保</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input id="divInferHealthEtf" type="checkbox" class="rounded text-sky-500" />
+            <span>ETF 滿 2 萬扣 2.11% 二代健保</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input id="divInferHideRecorded" type="checkbox" class="rounded text-sky-500" />
+            <span>隱藏已入帳</span>
+          </label>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnDivInferSelectAll" type="button" class="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700">全選可補錄</button>
+          <button id="btnDivInferSelectNone" type="button" class="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700">全部取消</button>
+        </div>
+      </div>
+
+      <div class="p-4 overflow-auto min-h-0 flex-1 text-xs">
+        <table class="w-full text-left border-collapse">
+          <thead class="sticky top-0 bg-white dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+            <tr>
+              <th class="py-2 px-1.5 text-center w-8">選</th>
+              <th class="py-2 px-1.5">標的 / 除權息日</th>
+              <th class="py-2 px-1.5">類型</th>
+              <th class="py-2 px-1.5">入帳日</th>
+              <th class="py-2 px-1.5 text-right">參與股數</th>
+              <th class="py-2 px-1.5 text-right">每股配發</th>
+              <th class="py-2 px-1.5 text-right">總額 / 配股數</th>
+              <th class="py-2 px-1.5 text-right">補充保費 / 匯費</th>
+              <th class="py-2 px-1.5 text-right">實領淨額</th>
+            </tr>
+          </thead>
+          <tbody id="divInferTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+        </table>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span id="divInferSummary" class="text-slate-500 dark:text-slate-400 tabular-nums">--</span>
+        <button id="btnDivInferCommit" type="button" disabled class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white transition">✅ 寫入勾選紀錄</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 一鍵清除歷史交易紀錄確認視窗 ==================== -->
+  <div id="clearHistoryModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0f172a] border border-rose-500/40 shadow-2xl overflow-hidden text-xs">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-rose-500">🗑 一鍵清除歷史交易紀錄（庫存）</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">清除後無法復原，建議先匯出完整資料 JSON 備份</p>
+        </div>
+        <button id="btnCloseClearHistoryModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <div id="clearHistoryCounts" class="rounded-lg bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">--</div>
+        <div class="space-y-2">
+          <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+            <input id="chkClearStocksTx" type="checkbox" checked class="mt-0.5 rounded text-rose-500" />
+            <span><strong class="block">股票庫存與買賣／信用／配息配股明細</strong><span class="text-slate-400 text-[11px]">清空所有標的、持股與歷史交易紀錄</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+            <input id="chkClearSnapshots" type="checkbox" checked class="mt-0.5 rounded text-rose-500" />
+            <span><strong class="block">淨值快照與歷史股價回補快取</strong><span class="text-slate-400 text-[11px]">清空所有走勢圖快照點與本機歷史收盤價快取</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+            <input id="chkClearDayTrades" type="checkbox" class="mt-0.5 rounded text-rose-500" />
+            <span><strong class="block">當沖戰績紀錄（選填）</strong><span class="text-slate-400 text-[11px]">一併清空「當沖戰績分析」分頁的所有紀錄</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+            <input id="chkClearLoansFlows" type="checkbox" class="mt-0.5 rounded text-rose-500" />
+            <span><strong class="block">借款帳本／每月繳款／資金進出（選填）</strong><span class="text-slate-400 text-[11px]">一併清空所有信貸增貸、繳款與自有資金增提紀錄</span></span>
+          </label>
+        </div>
+      </div>
+      <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <button id="btnExportBeforeClear" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700">⬇ 先匯出 JSON 備份</button>
+        <div class="flex items-center gap-2">
+          <button id="btnCancelClearHistory" type="button" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800">取消</button>
+          <button id="btnConfirmClearHistory" type="button" class="px-4 py-1.5 rounded-lg font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white">確認清除所選資料</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ETF 成分股比例管理視窗 ==================== -->
+  <div id="etfWeightsModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div class="etf-weights-modal-card rounded-2xl bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col text-xs">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h3 class="text-base font-bold">⚙ ETF 成分股比例（集中度穿透設定）</h3>
+          <p id="etfWeightsMeta" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">選擇 ETF 後可貼上 MoneyDJ／投信表格文字或手動調整比例，加密存入本機金庫</p>
+        </div>
+        <button id="btnCloseEtfWeightsModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕ 關閉</button>
+      </div>
+
+      <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/70 dark:bg-slate-900/40 shrink-0">
+        <select id="etfWeightsSelect" class="etf-weights-select rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700"></select>
+        <div class="flex items-center gap-1.5">
+          <input id="etfWeightsCodeInput" type="text" placeholder="或輸入代號如 00939" class="etf-weights-code-input rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono uppercase" />
+          <button id="btnEtfWeightsLoadCode" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-medium">切換</button>
+        </div>
+        <span id="etfWeightsSum" class="text-[11px] text-slate-400 tabular-nums ml-auto">目前權重合計：0.00%</span>
+      </div>
+
+      <div id="etfWeightsScrollBody" class="etf-weights-scroll-body p-4 overflow-y-auto min-h-0 flex-1 space-y-4">
+        <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold text-slate-700 dark:text-slate-200">📋 貼上成分股明細批次解析</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <a id="linkEtfMoneyDj" href="https://www.moneydj.com/ETF/X/Basic/Basic0007a.xdjhtm?etfid=0050.TW" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:border-sky-500 border border-slate-300 dark:border-slate-700 text-sky-400 font-medium transition">↗ 開啟 MoneyDJ 成分股頁</a>
+              <button id="btnEtfWeightsPasteClip" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-400 border border-emerald-500/40 font-semibold transition">📋 貼上剪貼簿並解析</button>
+              <button id="btnEtfWeightsParse" type="button" class="px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 text-sky-400 border border-sky-500/40 font-semibold transition">🔍 解析並帶入</button>
+            </div>
+          </div>
+          <textarea id="etfWeightsPasteInput" rows="3" placeholder="可直接複製 MoneyDJ／投信官網表格貼上，或輸入：&#10;2330 台積電 56.23%&#10;2454 聯發科 4.85%"
+            class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-950/60 border border-slate-300 dark:border-slate-700 font-mono text-[11px] leading-relaxed"></textarea>
+          <div id="etfWeightsParseMsg" class="text-[11px] text-slate-400"></div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-semibold text-slate-700 dark:text-slate-200">成分股權重明細（%）</span>
+            <button id="btnEtfWeightsAddRow" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700">+ 新增一列</button>
+          </div>
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <tr>
+                <th class="py-1.5 px-1.5">代號</th>
+                <th class="py-1.5 px-1.5">名稱</th>
+                <th class="py-1.5 px-1.5 text-right">權重 (%)</th>
+                <th class="py-1.5 px-1.5 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="etfWeightsTableBody" class="divide-y divide-slate-100 dark:divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2">
+          <button id="btnEtfWeightsClear" type="button" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-700/60">🗑 清除自訂</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnCancelEtfWeights" type="button" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800">取消</button>
+          <button id="btnSaveEtfWeights" type="button" class="px-4 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">💾 儲存至金庫</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 共用懸浮說明氣泡（position: fixed 防裁切） -->
+  <div id="floatingHelpPopover" class="help-tip-popover hidden" role="tooltip"></div>
+</body>
+</html>

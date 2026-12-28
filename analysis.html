@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src https://api.finmindtrade.com https://ess.api.cnyes.com https://ws.api.cnyes.com https://openapi.twse.com.tw https://www.twse.com.tw https://mis.twse.com.tw https://www.tpex.org.tw https://query1.finance.yahoo.com https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com https://api.github.com http://localhost:11434 http://127.0.0.1:11434; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>台股 AI 技術看盤與決策系統</title>
+  <script src="js/theme-init.bundle.js"></script>
+  <link rel="stylesheet" href="vendor/tailwind.min.css" />
+  <script defer src="vendor/chart.umd.min.js"></script>
+  <script defer src="vendor/lightweight-charts.standalone.production.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="vendor/xlsx.full.min.js"></script>
+  <script defer src="js/vault.bundle.js"></script>
+  <script defer src="js/analysis.bundle.js"></script>
+  <script defer src="js/dock.bundle.js"></script>
+  <script defer src="plugins/local.bundle.js"></script>
+</head>
+<body class="bg-[#0B1120] text-slate-100 min-h-screen antialiased">
+  <!-- 頂部導覽與搜尋列 -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0f172a]/95 backdrop-blur">
+    <div class="app-shell-container mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-400 flex items-center justify-center text-slate-950 font-bold shadow-sm">
+            AI
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="text-base sm:text-lg font-bold tracking-tight">台股 AI 技術看盤與決策系統</h1>
+              <!-- 頂部大盤 / 個股模式切換器 -->
+              <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700 text-xs" role="group" aria-label="看盤模式切換">
+                <button type="button" id="btnModeMarket" data-app-mode="market" class="app-mode-btn px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition">🌐 大盤</button>
+                <button type="button" id="btnModeStock" data-app-mode="stock" class="app-mode-btn px-2.5 py-1 rounded-md bg-sky-600 text-white font-semibold transition">📈 個股</button>
+              </div>
+            </div>
+            <p id="headerStockSub" class="text-xs text-slate-400">載入個股中...</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <form id="formSearchCode" class="flex items-center gap-1.5">
+            <input id="inputSearchCode" type="text" placeholder="輸入台股代號（如 2330、0050）"
+              class="w-52 sm:w-60 text-xs rounded-lg px-3 py-1.5 bg-slate-900 border border-slate-700 focus:outline-none focus:border-sky-500 font-mono uppercase" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition">查詢</button>
+          </form>
+
+          <button id="btnAddWatchlist" type="button" title="將目前標的加入／移出自選快速標籤"
+            class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
+            ☆ 加入自選
+          </button>
+
+          <button id="btnForceReloadData" type="button" title="強制略過本日快取重抓 FinMind 資料"
+            class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
+            🔄 重抓行情
+          </button>
+        </div>
+      </div>
+
+      <!-- 自選股 & 本機持股快速標籤 -->
+      <div class="flex flex-wrap items-center gap-2 text-[11px]">
+        <span class="text-slate-400">快速切換：</span>
+        <div id="watchlistChips" class="flex flex-wrap items-center gap-1.5"></div>
+        <div id="localHoldingsWrap" class="hidden flex flex-wrap items-center gap-1.5 pl-2 border-l border-slate-700">
+          <span class="text-emerald-400 font-medium">本機持股：</span>
+          <div id="localHoldingChips" class="flex flex-wrap items-center gap-1.5"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell-container mx-auto px-4 sm:px-6 py-5">
+    <!-- ==================== 個股決策視圖 ==================== -->
+    <div id="stockViewRoot" class="space-y-5">
+    <!-- 警告／重試通知列 -->
+    <div id="dataBanner" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+      <span id="dataBannerText">--</span>
+      <button id="btnRetryFetch" type="button" class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold">重新抓取</button>
+    </div>
+
+    <!-- 投資人首屏「4 秒快速位階診斷列」 -->
+    <section id="quickDiagGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5"></section>
+
+    <!-- 互動式 K 線圖與同步副圖 -->
+    <section class="rounded-2xl card-surface p-4 sm:p-5 shadow-sm space-y-3">
+      <!-- 醒目個股識別列 -->
+      <div id="chartStockBanner" class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80"></div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <!-- 週期切換 -->
+          <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+            <button type="button" data-tf="D" class="tf-btn px-2.5 py-1 rounded-md transition">日 K</button>
+            <button type="button" data-tf="W" class="tf-btn px-2.5 py-1 rounded-md transition">週 K</button>
+            <button type="button" data-tf="M" class="tf-btn px-2.5 py-1 rounded-md transition">月 K</button>
+          </div>
+          <!-- 顯示區間 -->
+          <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+            <button type="button" data-range="1M" class="range-btn px-2.5 py-1 rounded-md transition">1M</button>
+            <button type="button" data-range="3M" class="range-btn px-2.5 py-1 rounded-md transition">3M</button>
+            <button type="button" data-range="6M" class="range-btn px-2.5 py-1 rounded-md transition">6M</button>
+            <button type="button" data-range="1Y" class="range-btn px-2.5 py-1 rounded-md transition">1Y</button>
+            <button type="button" data-range="3Y" class="range-btn px-2.5 py-1 rounded-md transition">3Y</button>
+            <button type="button" data-range="5Y" class="range-btn px-2.5 py-1 rounded-md transition">5Y</button>
+            <button type="button" data-range="10Y" class="range-btn px-2.5 py-1 rounded-md transition">10Y</button>
+            <button type="button" data-range="ALL" class="range-btn px-2.5 py-1 rounded-md transition">全部</button>
+          </div>
+          <!-- 復權口徑切換 -->
+          <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700" role="group" aria-label="股價還原切換">
+            <button type="button" data-price-mode="raw" class="price-mode-btn px-2.5 py-1 rounded-md transition">未還原</button>
+            <button type="button" data-price-mode="adj" class="price-mode-btn px-2.5 py-1 rounded-md transition" title="以免費除權息／減資／分割事件表計算前復權（Yahoo 備援採 adjClose）">還原</button>
+          </div>
+        </div>
+
+        <!-- 主圖疊加開關 -->
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="chkShowMa" type="checkbox" checked class="rounded text-sky-500" />
+            <span>均線 (5/10/20/60/120/240)</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="chkShowBoll" type="checkbox" class="rounded text-sky-500" />
+            <span>布林通道 (20,2)</span>
+          </label>
+          <label id="chkShowSignalsWrap" class="hidden inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="chkShowSignals" type="checkbox" checked class="rounded text-sky-500" />
+            <span>訊號標記</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="chkShowAiLines" type="checkbox" checked class="rounded text-sky-500" />
+            <span>AI 進出場價位線</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 歷史資料分批同步提示條 -->
+      <div id="stockHistorySyncBar" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200 flex flex-wrap items-center justify-between gap-2">
+        <span id="stockHistorySyncText">⏳ 歷史資料同步中...</span>
+        <button id="btnStopStockSync" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 transition">停止同步</button>
+      </div>
+
+      <!-- 指標數據摘要列（十字游標或最新一根） -->
+      <div id="chartCrosshairBar" class="text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1 px-1"></div>
+
+      <!-- 主 K 線容器 -->
+      <div id="mainChartWrap" class="relative w-full h-[380px] sm:h-[420px] rounded-xl bg-[#0b1120] border border-slate-800 overflow-hidden"></div>
+
+      <!-- 副圖切換與同步容器 -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div class="inline-flex flex-wrap rounded-lg p-0.5 bg-slate-900 border border-slate-700 text-xs">
+          <button type="button" data-sub="vol" class="sub-btn px-2.5 py-1 rounded-md transition">成交量 (5/20MA)</button>
+          <button type="button" data-sub="macd" class="sub-btn px-2.5 py-1 rounded-md transition">MACD (12,26,9)</button>
+          <button type="button" data-sub="kd" class="sub-btn px-2.5 py-1 rounded-md transition">KD (9,3,3)</button>
+          <button type="button" data-sub="rsi" class="sub-btn px-2.5 py-1 rounded-md transition">RSI (6,14)</button>
+          <button type="button" data-sub="inst" class="sub-btn px-2.5 py-1 rounded-md transition">三大法人買賣明細</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div id="instSubControls" class="hidden inline-flex flex-wrap rounded-lg p-0.5 bg-slate-900 border border-slate-700 text-[11px]">
+            <button type="button" data-inst-mode="all_net" class="inst-mode-btn px-2 py-1 rounded-md transition">三家淨額對比</button>
+            <button type="button" data-inst-mode="foreign" class="inst-mode-btn px-2 py-1 rounded-md transition">外資 買／賣／淨</button>
+            <button type="button" data-inst-mode="trust" class="inst-mode-btn px-2 py-1 rounded-md transition">投信 買／賣／淨</button>
+            <button type="button" data-inst-mode="dealer" class="inst-mode-btn px-2 py-1 rounded-md transition">自營商 買／賣／淨</button>
+          </div>
+          <span id="subChartHint" class="text-[11px] text-slate-400">副圖與主圖時間軸及十字游標同步連動</span>
+        </div>
+      </div>
+      <div id="subChartWrap" class="relative w-full h-[170px] rounded-xl bg-[#0b1120] border border-slate-800 overflow-hidden"></div>
+      <div id="instDetailPanel" class="hidden rounded-xl border border-slate-800 bg-[#0b1120]/80 p-3 space-y-2.5 text-[11px]">
+        <div id="instCrosshairBar" class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-slate-300"></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left font-mono whitespace-nowrap">
+            <thead class="text-[10px] text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-1 pr-3">日期</th>
+                <th class="py-1 px-2 text-right">外資 買 / 賣 / 淨(張)</th>
+                <th class="py-1 px-2 text-right">投信 買 / 賣 / 淨(張)</th>
+                <th class="py-1 px-2 text-right">自營商 買 / 賣 / 淨(張)</th>
+                <th class="py-1 pl-2 text-right">三大合計 買 / 賣 / 淨(張)</th>
+              </tr>
+            </thead>
+            <tbody id="instRecentTableBody" class="divide-y divide-slate-800/60 tabular-nums"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 頁籤式深度分析區 -->
+    <section class="rounded-2xl card-surface overflow-hidden shadow-sm">
+      <div id="stockPanelTabBar" class="px-5 border-b border-slate-800 flex gap-4 text-xs sm:text-sm font-medium overflow-x-auto bg-[#0f172a]/70">
+        <button type="button" data-panel-tab="tech" class="panel-tab py-3 px-2 whitespace-nowrap transition">AI 技術面與進出場策略</button>
+        <button type="button" data-panel-tab="financials" class="panel-tab py-3 px-2 whitespace-nowrap transition">財報與 AI 解析</button>
+        <button type="button" data-panel-tab="analysis" class="panel-tab py-3 px-2 whitespace-nowrap transition">基本面分析與未來展望</button>
+        <button type="button" data-panel-tab="news" class="panel-tab py-3 px-2 whitespace-nowrap transition">個股新聞</button>
+        <span id="pluginAnalysisTabBtns" class="inline-flex items-center gap-4"></span>
+      </div>
+
+      <div class="p-5">
+        <!-- 頁籤 1：AI 技術面與進出場策略 -->
+        <div id="panel-tech" class="tab-content space-y-5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm sm:text-base font-bold">AI 技術面多空評估與進出場策劃</h2>
+              <p class="text-slate-400 mt-0.5">彙整近 60 日 K 線、MA/MACD/KD/RSI 精算值、三大法人買賣張數與技術訊號，回傳結構化進出場計畫</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="techAiMeta" class="text-[11px] text-slate-400">--</span>
+              <button id="btnRunTechLocalDiag" type="button" class="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition">
+                ⚡ 本機快速診斷（免 Key）
+              </button>
+              <button id="btnTechGeminiWeb" type="button" class="px-3 py-2 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-sm transition">
+                💬 免費網頁 AI 對話
+              </button>
+              <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
+                <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
+                <span>🌐 聯網搜尋</span>
+              </label>
+              <button id="btnRunTechAi" type="button" class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">
+                🤖 執行 AI 買賣決策分析
+              </button>
+            </div>
+          </div>
+
+          <details id="techLocalMethodDetails" class="rounded-xl border border-slate-800 bg-slate-900/45 px-3.5 py-2 text-[11px] text-slate-300">
+            <summary class="cursor-pointer font-semibold text-emerald-300 select-none">ⓘ 本機快速診斷如何計算與產生？（純前端規則引擎，免 API Key）▾</summary>
+            <div class="mt-2 space-y-1 text-slate-400 leading-relaxed">
+              <div>• <strong class="text-slate-200">計分方式（基準 50 分 → 0～100 分）</strong>：由前端直接讀取 K 線與籌碼計算，不經任何外部 LLM。依 <span class="text-slate-200">20/60MA 位階、均線排列、MACD/KD/RSI14、量能比×漲跌結構、三大法人近 5 日淨買賣佔成交量比重、本地技術訊號</span> 逐項加減分（結果會列出逐條明細）。</div>
+              <div>• <strong class="text-slate-200">價位推算</strong>：以近 14 日平均真實波幅 <span class="text-slate-200">ATR(14)</span>、月線／10MA 與近 20/60 日高低點自動計算「拉回低接區間、突破加碼價、分批停利與紀律停損價」，並同步支援一鍵畫線與右側 3 批部位試算。</div>
+            </div>
+          </details>
+
+          <div id="techAiStatusBox" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs whitespace-pre-wrap"></div>
+          <div id="techCacheBar" class="hidden"></div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- 左側：多空評分 ＋ 共振檢查表 ＋ 具體進出場計畫 -->
+            <div class="lg:col-span-7 space-y-4">
+              <div id="techDecisionCard" class="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+                <div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 買賣決策分析」產生多空格局評分、訊號共振燈號與具體價位計畫</div>
+              </div>
+
+              <div class="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm font-bold">具體進出場價位計畫</h3>
+                  <button id="btnApplyAiLinesToChart" type="button" class="px-3 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 font-semibold transition">
+                    📌 一鍵繪製價位線到上方 K 線圖
+                  </button>
+                </div>
+                <div id="techPlanGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums"></div>
+                <div id="techPlanRationale" class="text-slate-300 leading-relaxed pt-1">--</div>
+              </div>
+            </div>
+
+            <!-- 右側：內建「分批部位與賺賠比試算器」 -->
+            <div class="lg:col-span-5 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold">📐 分批部位與賺賠比試算器</h3>
+                <span id="rrRatioBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">R/R --</span>
+              </div>
+              <p class="text-[11px] text-slate-400">依停損距離與單筆可承受最大虧損控制部位上限，自動拆為 3 批進場（30% / 40% / 30%），落實紀律分批配置。</p>
+
+              <div class="grid grid-cols-2 gap-2.5 tabular-nums">
+                <div>
+                  <label class="block text-slate-400 mb-1">進場基準價（元）</label>
+                  <input id="calcEntryPrice" type="number" step="0.05" class="w-full rounded-lg px-2.5 py-1.5 bg-slate-950 border border-slate-700" />
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">停利目標價（元）</label>
+                  <input id="calcTargetPrice" type="number" step="0.05" class="w-full rounded-lg px-2.5 py-1.5 bg-slate-950 border border-slate-700" />
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">紀律停損價（元）</label>
+                  <input id="calcStopPrice" type="number" step="0.05" class="w-full rounded-lg px-2.5 py-1.5 bg-slate-950 border border-slate-700" />
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">預計投入總資金（元）</label>
+                  <input id="calcTotalBudget" type="number" step="10000" value="300000" class="w-full rounded-lg px-2.5 py-1.5 bg-slate-950 border border-slate-700" />
+                </div>
+                <div class="col-span-2">
+                  <label class="block text-slate-400 mb-1">單筆最大可承受虧損比例（% 總資金）</label>
+                  <input id="calcMaxRiskPct" type="number" step="0.5" min="0.5" max="20" value="2" class="w-full rounded-lg px-2.5 py-1.5 bg-slate-950 border border-slate-700" />
+                </div>
+              </div>
+
+              <div id="calcPositionOutput" class="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-2 tabular-nums"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 頁籤 2：財報與 AI 解析 -->
+        <div id="panel-financials" class="tab-content hidden space-y-5 text-xs">
+          <div id="finEtfNotice" class="hidden rounded-2xl border border-amber-500/35 bg-amber-500/10 p-6 text-center space-y-3">
+            <div class="text-base font-bold text-amber-300">📊 ETF 標的無企業月營收與季度財報</div>
+            <p class="text-xs text-slate-300 max-w-xl mx-auto leading-relaxed">
+              ETF 屬於追蹤指數或主動選股之基金商品，沒有單一公司的月營收、三率（毛利率／營益率／淨利率）與 EPS 財報，系統已自動略過財報抓取並隱藏此頁籤。
+            </p>
+            <div class="flex flex-wrap justify-center gap-2 pt-1">
+              <button id="btnEtfGoTech" type="button" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">📈 切換至技術面與進出場策略</button>
+              <button id="btnEtfGoAnalysis" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium">📝 前往基本面展望與 ETF e添富</button>
+            </div>
+          </div>
+
+          <div id="finRegularBody" class="space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm sm:text-base font-bold">營收動能與季度財報體質分析</h2>
+              <p id="finValuationBadge" class="text-slate-400 mt-0.5 tabular-nums">推估本益比與營收動能載入中...</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnToggleAddFin" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 font-medium">+ 手動補錄季報</button>
+            </div>
+          </div>
+
+          <form id="formAddManualFin" class="hidden rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-emerald-400">手動新增／覆蓋單季財報（儲存於本機）</span>
+              <button id="btnCancelManualFin" type="button" class="text-slate-400 hover:text-slate-200">取消</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+              <input id="manFinPeriod" type="text" required placeholder="期別(如 2026Q3)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700" />
+              <input id="manFinRev" type="number" step="0.01" required placeholder="營收(億元)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700 tabular-nums" />
+              <input id="manFinGm" type="number" step="0.01" placeholder="毛利率(%)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700 tabular-nums" />
+              <input id="manFinOm" type="number" step="0.01" placeholder="營益率(%)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700 tabular-nums" />
+              <input id="manFinNm" type="number" step="0.01" placeholder="淨利率(%)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700 tabular-nums" />
+              <input id="manFinEps" type="number" step="0.01" required placeholder="EPS(元)" class="rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700 tabular-nums" />
+            </div>
+            <div class="flex gap-2">
+              <input id="manFinNote" type="text" placeholder="法說會重點／備註" class="flex-1 rounded px-2.5 py-1.5 bg-slate-900 border border-slate-700" />
+              <button type="submit" class="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">儲存季報</button>
+            </div>
+          </form>
+
+          <!-- 近12個月營收走勢圖 + 近8季三率趨勢圖 -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+              <div class="font-semibold text-slate-300 mb-2">近 12 個月營收（億元）與 YoY / MoM 成長率</div>
+              <div class="relative h-[220px]"><canvas id="chartMonthRevenue"></canvas></div>
+            </div>
+            <div class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+              <div class="font-semibold text-slate-300 mb-2">近 8 季 EPS 與毛利率／營益率／淨利率變化</div>
+              <div class="relative h-[220px]"><canvas id="chartQuarterMargins"></canvas></div>
+            </div>
+          </div>
+
+          <!-- 近8季財報表 -->
+          <div class="rounded-xl border border-slate-800 p-3 overflow-x-auto max-h-[260px]">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead class="sticky top-0 bg-[#111827] border-b border-slate-800 text-slate-400">
+                <tr>
+                  <th class="py-1.5 px-2">期別</th>
+                  <th class="py-1.5 px-2 text-right">單季營收(億)</th>
+                  <th class="py-1.5 px-2 text-right">毛利率</th>
+                  <th class="py-1.5 px-2 text-right">營益率</th>
+                  <th class="py-1.5 px-2 text-right">淨利率</th>
+                  <th class="py-1.5 px-2 text-right">EPS</th>
+                  <th class="py-1.5 px-2">來源／備註（點擊長備註可展開）</th>
+                </tr>
+              </thead>
+              <tbody id="finQuarterBody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+
+          <!-- AI 財報體質解讀 -->
+          <div class="rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold">🤖 AI 財報體質解讀與本機診斷</h3>
+                <p class="text-[11px] text-slate-400">支援直接上傳財報 PDF（Gemini 至 50MB／Claude 至 22MB）或貼上文字補充（使用 API 解讀後支援多輪追問）</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="finAiMeta" class="text-[11px] text-slate-400">--</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <textarea id="finExtraInput" rows="2" placeholder="選填：貼上財報文字、法說會重點或想提問的問題..."
+                class="sm:col-span-8 rounded-xl px-3 py-2 bg-slate-900 border border-slate-700"></textarea>
+              <div class="sm:col-span-4 flex flex-col">
+                <label class="flex-1 rounded-xl border border-dashed border-slate-700 hover:border-sky-500 px-3 py-2 flex flex-col justify-center items-center text-center cursor-pointer bg-slate-900/60">
+                  <span id="finPdfLbl" class="font-medium text-slate-300 break-all">📎 上傳財報 PDF（選填，Gemini 50MB / Claude 22MB）</span>
+                  <span class="text-[10px] text-slate-400 mt-0.5">Gemini &gt;14MB 轉 Files API；Claude 支援快取追問</span>
+                  <input id="finPdfInp" type="file" accept=".pdf" class="hidden" />
+                </label>
+                <button id="btnClearPdf" type="button" class="hidden mt-1 text-[11px] text-rose-400 hover:underline self-end">✕ 清除附檔</button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnLocalFinDiag" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white">⚡ 本機體質診斷（免 Key）</button>
+              <button id="btnFinGeminiWeb" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white">💬 免費網頁 AI 對話（可拖 PDF）</button>
+              <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
+                <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
+                <span>🌐 聯網搜尋</span>
+              </label>
+              <label id="finClaudeCacheWrap" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-amber-500/40 text-[11px] text-amber-300 cursor-pointer select-none" title="對同一份財報／PDF 進行多輪追問時開啟，可省最高 90% input 費；若只問一次可取消勾選">
+                <input id="chkFinPromptCache" type="checkbox" checked class="rounded text-amber-500" />
+                <span>💾 寫入 5 分鐘快取</span>
+              </label>
+              <button id="btnRunFinAi" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">🤖 AI 財報體質解讀</button>
+              <button id="btnCopyFinPrompt" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700">📋 複製完整 Prompt</button>
+              <div class="ml-auto flex items-center gap-1.5">
+                <button id="btnToggleFinRender" type="button" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700">🎨 彩色排版</button>
+                <button id="btnExpandFinModal" type="button" class="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30">⛶ 放大閱讀</button>
+              </div>
+            </div>
+
+            <details id="finLocalMethodDetails" class="rounded-xl border border-slate-800 bg-slate-900/45 px-3 py-2 text-[11px] text-slate-300">
+              <summary class="cursor-pointer font-semibold text-emerald-300 select-none">ⓘ 本機體質診斷（免 Key）如何判斷？▾</summary>
+              <div class="mt-1.5 space-y-1 text-slate-400 leading-relaxed">
+                <div>• <strong class="text-slate-200">營收動能</strong>：檢查最新月營收 YoY / MoM，若近 3 個月皆維持正年增標記為營運動能穩健。</div>
+                <div>• <strong class="text-slate-200">三率與獲利品質</strong>：比對最新單季與前一季毛利率／營益率；單季毛利率下滑 ≥ 3 ppt 亮異常承壓警示，雙率同步走升標記正向擴張。</div>
+                <div>• <strong class="text-slate-200">估值與庫存</strong>：依近 4 季（或年化）EPS 計算本益比（&lt;12x 偏低、12～30x 合理、&gt;30x 高估值），並對照本機持股均價換算安全邊際；如需摘要財報 PDF 仍可另行設定 API Key 執行 AI 解讀。</div>
+              </div>
+            </details>
+
+            <div id="finCacheBar" class="hidden"></div>
+
+            <div id="finAiOutputBox" class="rounded-xl bg-slate-950/80 border border-slate-800 p-4 text-[13px] leading-7 space-y-2 text-slate-200 min-h-[120px]">尚未產生財報解析報告。</div>
+            <div id="finAiSourcesBox" class="hidden"></div>
+
+            <!-- 財報多輪深度追問（僅於直連 API 財報報告時顯示） -->
+            <div id="finQaSection" class="hidden rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="font-bold text-slate-200 text-xs sm:text-sm">💬 財報多輪深度追問（延續本次財報與 PDF 上下文）</div>
+                    <span id="finQaSavedBadge" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-medium"></span>
+                  </div>
+                  <div id="finQaCacheBadge" class="text-[11px] text-slate-400 mt-0.5">完成上方財報解讀後，可針對毛利率、庫存、現金流或法說會細節連續追問</div>
+                </div>
+                <button id="btnClearFinQa" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300">🗑 清除追問對話</button>
+              </div>
+              <div class="flex flex-wrap gap-1.5 text-[11px]">
+                <button type="button" class="js-fin-qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">毛利率與產品組合變化原因？</button>
+                <button type="button" class="js-fin-qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">存貨、應收帳款有無財報地雷？</button>
+                <button type="button" class="js-fin-qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">自由現金流與資本支出健康度？</button>
+                <button type="button" class="js-fin-qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">管理層未來 2 季展望與最大風險？</button>
+              </div>
+              <div id="finQaPdfHint" class="hidden rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200"></div>
+              <div id="finQaThread" class="space-y-2.5 max-h-[420px] overflow-y-auto"></div>
+              <form id="formFinQa" class="flex gap-2">
+                <input id="finQaInput" type="text" placeholder="針對這份財報或 PDF 繼續追問（按 Enter 送出）..." class="flex-1 rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-sky-500" />
+                <button id="btnSendFinQa" type="submit" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold whitespace-nowrap transition">送出追問</button>
+              </form>
+            </div>
+          </div>
+          </div>
+        </div>
+
+        <!-- 頁籤 3：基本面分析與未來展望 -->
+        <div id="panel-analysis" class="tab-content hidden space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 p-3">
+            <div class="space-y-1">
+              <div class="font-semibold text-slate-300">外部研究一鍵直達</div>
+              <div id="externalLinksBar" class="flex flex-wrap gap-2"></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnLocalOutlookDiag" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white">⚡ 本機快速產生筆記（免 Key）</button>
+              <button id="btnOutlookGeminiWeb" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white">💬 免費網頁 AI 對話</button>
+              <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
+                <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
+                <span>🌐 聯網搜尋</span>
+              </label>
+              <button id="btnRunOutlookAi" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">🤖 AI 生成／更新基本面展望</button>
+              <button id="btnImportBridgeNote" type="button" class="hidden px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">↳ 匯入帳務系統舊筆記</button>
+              <span class="text-[11px] text-slate-400">🔒 已隨「資安金庫 .vault.enc」與「帳務總管完整 JSON」統一備份（純本機加密、絕不上傳）</span>
+            </div>
+          </div>
+
+          <details id="outlookLocalMethodDetails" class="rounded-xl border border-slate-800 bg-slate-900/45 px-3.5 py-2 text-[11px] text-slate-300">
+            <summary class="cursor-pointer font-semibold text-emerald-300 select-none">ⓘ 本機快速產生筆記（免 Key）資料來源說明 ▾</summary>
+            <div class="mt-1.5 space-y-1 text-slate-400 leading-relaxed">
+              <div>• <strong class="text-slate-200">一般個股</strong>：自動彙整 FinMind 月營收（近半年 YoY/MoM）、近四季三率／EPS／TTM 本益比、52 週位階、20/60MA 乖離與三大法人近 5 日籌碼，並以均線及現價結構推算建議觀察與停損參考價。</div>
+              <div>• <strong class="text-slate-200">ETF 標的</strong>：聚焦商品分類、技術乖離位階、三大法人籌碼及折溢價／成分集中風險提醒，並留待您依上方「ETF e添富 / MoneyDJ」資料微調個人筆記。</div>
+            </div>
+          </details>
+
+          <div id="outlookAiStatus" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 text-xs whitespace-pre-wrap"></div>
+          <div id="outlookCacheBar" class="hidden"></div>
+          <div id="outlookSourcesBox" class="hidden"></div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3 space-y-1.5">
+              <label class="block font-semibold text-slate-300">個人目標價（元）</label>
+              <input id="noteTargetPrice" type="number" step="0.1" placeholder="輸入目標價" class="w-full rounded-lg px-3 py-1.5 bg-slate-950 border border-slate-700 tabular-nums" />
+              <div id="noteTargetMargin" class="text-[11px] text-slate-400 tabular-nums">--</div>
+            </div>
+            <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3 space-y-1.5">
+              <label class="block font-semibold text-slate-300">個人停損／觀察價（元）</label>
+              <input id="noteStopPrice" type="number" step="0.1" placeholder="輸入停損/觀察價" class="w-full rounded-lg px-3 py-1.5 bg-slate-950 border border-slate-700 tabular-nums" />
+              <div id="noteStopMargin" class="text-[11px] text-slate-400 tabular-nums">--</div>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <label class="block font-semibold mb-1">核心投資邏輯（買進理由）</label>
+              <textarea id="noteThesis" rows="3" class="w-full rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 leading-relaxed"></textarea>
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">產業趨勢與未來展望</label>
+              <textarea id="noteOutlook" rows="3" class="w-full rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 leading-relaxed"></textarea>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold mb-1 text-rose-400">利多催化劑</label>
+                <textarea id="noteCatalysts" rows="3" class="w-full rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 leading-relaxed"></textarea>
+              </div>
+              <div>
+                <label class="block font-semibold mb-1 text-emerald-400">潛在風險提示</label>
+                <textarea id="noteRisks" rows="3" class="w-full rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 leading-relaxed"></textarea>
+              </div>
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <span id="noteUpdatedAt" class="text-slate-400">最後更新：--</span>
+              <button id="btnSaveNote" type="button" class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">💾 儲存個股研究筆記</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 頁籤 4：個股新聞（由新到舊排序） -->
+        <div id="panel-news" class="tab-content hidden space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div>
+              <h2 class="text-sm sm:text-base font-bold">📰 個股相關新聞（由新到舊）</h2>
+              <p id="newsMeta" class="text-slate-400 mt-0.5">彙整 FinMind、Google News 與鉅亨網近期新聞，並自動依發布時間由新到舊排序</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="newsSearchInput" type="text" placeholder="關鍵字篩選標題或來源..." class="w-44 sm:w-52 rounded-lg px-2.5 py-1.5 bg-slate-900 border border-slate-700 text-xs" />
+              <button id="btnRefreshNews" type="button" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">🔄 重新抓取新聞</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 p-3">
+            <span class="font-semibold text-slate-300">外部新聞頻道直達</span>
+            <div id="newsExternalLinks" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <div id="newsListContainer" class="space-y-2.5"></div>
+        </div>
+
+        <!-- 選用外掛分析頁籤容器（無外掛時為空） -->
+        <div id="pluginAnalysisTabPanels"></div>
+      </div>
+    </section>
+    </div><!-- /#stockViewRoot -->
+
+    <!-- ==================== 大盤總覽視圖 ==================== -->
+    <div id="marketViewRoot" class="hidden space-y-5">
+      <!-- 大盤資料提示條 -->
+      <div id="marketDataBanner" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+        <span id="marketDataBannerText">--</span>
+        <button id="btnRetryMarketFetch" type="button" class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold">重新抓取</button>
+      </div>
+
+      <!-- 美股前夜風向膠囊列 -->
+      <section id="marketUsMacroBar" class="rounded-xl card-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span class="text-slate-400 font-medium">🌎 美股前夜風向（美股四大指數／台積電 ADR）：載入中...</span>
+      </section>
+
+      <!-- 三指數即時切換卡片（加權 / 櫃買 / 台指期） -->
+      <section id="marketIndexCards" class="grid grid-cols-1 md:grid-cols-3 gap-3.5"></section>
+
+      <!-- 大盤 5 格多空體溫診斷列 -->
+      <section id="marketDiagGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5"></section>
+
+      <!-- 大盤圖表區（支援單圖深度分析 vs 三圖並排總覽） -->
+      <section id="marketChartSection" class="rounded-2xl card-surface p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <!-- 單圖深度 / 三圖並排切換 -->
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+              <button type="button" data-mkt-view="single" class="mkt-view-btn px-2.5 py-1 rounded-md transition">📊 單圖深度</button>
+              <button type="button" data-mkt-view="grid" class="mkt-view-btn px-2.5 py-1 rounded-md transition">⊞ 三圖並排總覽</button>
+            </div>
+            <!-- 週期切換 -->
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+              <button type="button" data-mkt-tf="D" class="mkt-tf-btn px-2.5 py-1 rounded-md transition">日 K</button>
+              <button type="button" data-mkt-tf="W" class="mkt-tf-btn px-2.5 py-1 rounded-md transition">週 K</button>
+              <button type="button" data-mkt-tf="M" class="mkt-tf-btn px-2.5 py-1 rounded-md transition">月 K</button>
+            </div>
+            <!-- 區間切換 -->
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+              <button type="button" data-mkt-range="1M" class="mkt-range-btn px-2.5 py-1 rounded-md transition">1M</button>
+              <button type="button" data-mkt-range="3M" class="mkt-range-btn px-2.5 py-1 rounded-md transition">3M</button>
+              <button type="button" data-mkt-range="6M" class="mkt-range-btn px-2.5 py-1 rounded-md transition">6M</button>
+              <button type="button" data-mkt-range="1Y" class="mkt-range-btn px-2.5 py-1 rounded-md transition">1Y</button>
+              <button type="button" data-mkt-range="3Y" class="mkt-range-btn px-2.5 py-1 rounded-md transition">3Y</button>
+              <button type="button" data-mkt-range="5Y" class="mkt-range-btn px-2.5 py-1 rounded-md transition">5Y</button>
+              <button type="button" data-mkt-range="10Y" class="mkt-range-btn px-2.5 py-1 rounded-md transition">10Y</button>
+              <button type="button" data-mkt-range="ALL" class="mkt-range-btn px-2.5 py-1 rounded-md transition">全部</button>
+            </div>
+            <!-- 台指期盤別 -->
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700">
+              <button type="button" data-tx-session="position" class="mkt-tx-session-btn px-2.5 py-1 rounded-md transition">台指日盤</button>
+              <button type="button" data-tx-session="after_market" class="mkt-tx-session-btn px-2.5 py-1 rounded-md transition">台指夜盤</button>
+            </div>
+          </div>
+
+          <div id="mktOverlayControls" class="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="chkMktShowMa" type="checkbox" checked class="rounded text-sky-500" />
+              <span>均線 (5/10/20/60/120/240)</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="chkMktShowBoll" type="checkbox" class="rounded text-sky-500" />
+              <span>布林通道 (20,2)</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="chkMktShowAiLines" type="checkbox" checked class="rounded text-sky-500" />
+              <span>支撐／壓力價位線</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 大盤歷史資料分批同步提示條 -->
+        <div id="marketHistorySyncBar" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200 flex flex-wrap items-center justify-between gap-2">
+          <span id="marketHistorySyncText">⏳ 大盤歷史資料同步中...</span>
+          <button id="btnStopMarketSync" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 transition">停止同步</button>
+        </div>
+
+        <!-- 單圖深度分析面板 -->
+        <div id="marketSingleChartPanel" class="space-y-3">
+          <div id="marketChartBanner" class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80"></div>
+          <div id="marketCrosshairBar" class="text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1 px-1"></div>
+          <div id="marketMainChartWrap" class="relative w-full h-[380px] sm:h-[420px] rounded-xl bg-[#0b1120] border border-slate-800 overflow-hidden"></div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div class="inline-flex flex-wrap rounded-lg p-0.5 bg-slate-900 border border-slate-700 text-xs">
+              <button type="button" data-mkt-sub="vol" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">成交量 / 金額 (5/20MA)</button>
+              <button type="button" data-mkt-sub="macd" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">MACD (12,26,9)</button>
+              <button type="button" data-mkt-sub="kd" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">KD (9,3,3)</button>
+              <button type="button" data-mkt-sub="rsi" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">RSI (6,14)</button>
+              <button type="button" data-mkt-sub="mkt_inst" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">三大法人現貨(億)</button>
+              <button type="button" data-mkt-sub="mkt_fut_oi" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">外資期貨未平倉(口)</button>
+              <button type="button" data-mkt-sub="mkt_margin" class="mkt-sub-btn px-2.5 py-1 rounded-md transition">大盤融資餘額(億)</button>
+            </div>
+            <span id="mktSubChartHint" class="text-[11px] text-slate-400">副圖與主圖時間軸及十字游標同步連動</span>
+          </div>
+          <div id="marketSubChartWrap" class="relative w-full h-[170px] rounded-xl bg-[#0b1120] border border-slate-800 overflow-hidden"></div>
+        </div>
+
+        <!-- 三圖並排總覽面板 -->
+        <div id="marketGridChartPanel" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="rounded-xl border border-slate-800 bg-[#0b1120] p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div id="gridHeadTaiex" class="text-xs font-bold text-slate-100">加權指數 TAIEX</div>
+              <button type="button" data-zoom-mkt="taiex" class="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 text-[11px]">放大看盤 ↗</button>
+            </div>
+            <div id="gridMainTaiex" class="w-full h-[230px]"></div>
+            <div id="gridVolTaiex" class="w-full h-[95px]"></div>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-[#0b1120] p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div id="gridHeadTpex" class="text-xs font-bold text-slate-100">櫃買指數 TPEx</div>
+              <button type="button" data-zoom-mkt="tpex" class="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 text-[11px]">放大看盤 ↗</button>
+            </div>
+            <div id="gridMainTpex" class="w-full h-[230px]"></div>
+            <div id="gridVolTpex" class="w-full h-[95px]"></div>
+          </div>
+          <div class="rounded-xl border border-slate-800 bg-[#0b1120] p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div id="gridHeadTx" class="text-xs font-bold text-slate-100">台指期近月 TX</div>
+              <button type="button" data-zoom-mkt="tx" class="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 text-[11px]">放大看盤 ↗</button>
+            </div>
+            <div id="gridMainTx" class="w-full h-[230px]"></div>
+            <div id="gridVolTx" class="w-full h-[95px]"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 大盤底部雙頁籤分析區 -->
+      <section class="rounded-2xl card-surface overflow-hidden shadow-sm">
+        <nav class="flex overflow-x-auto border-b border-slate-800 px-4 sm:px-5 gap-6 text-xs sm:text-sm" aria-label="大盤分析功能頁籤">
+          <button type="button" data-mkt-tab="ai" class="mkt-panel-tab py-3 px-2 whitespace-nowrap transition tab-btn-active">🤖 AI 大盤分析</button>
+          <button type="button" data-mkt-tab="news" class="mkt-panel-tab py-3 px-2 whitespace-nowrap transition tab-btn-inactive">📰 台股新聞</button>
+        </nav>
+
+        <div class="p-4 sm:p-5">
+          <!-- 大盤頁籤 1：AI 大盤分析 -->
+          <div id="mkt-panel-ai" class="mkt-tab-content space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm sm:text-base font-bold">台股大盤多空溫度計與資產水位建議</h2>
+                <p class="text-slate-400 mt-0.5">整合三指數技術位階、期現價差、三大法人現貨＋期貨未平倉、融資變化、美股風向與台股頭條新聞</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="mktAiMeta" class="text-slate-400">尚未產生大盤分析</span>
+                <button id="btnRunMarketLocalDiag" type="button" class="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition">⚡ 本機快速診斷（免 Key）</button>
+                <button id="btnMarketGeminiWeb" type="button" class="px-3 py-2 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-sm transition">💬 免費網頁 AI 對話</button>
+                <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
+                  <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
+                  <span>🌐 聯網搜尋</span>
+                </label>
+                <button id="btnRunMarketAi" type="button" class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">🤖 執行 AI 大盤分析</button>
+                <button id="btnApplyMktLinesToChart" type="button" class="px-3 py-2 rounded-lg font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 transition">📌 繪製支撐壓力線到圖表</button>
+                <button id="btnCopyMarketPrompt" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">📋 複製完整 Prompt</button>
+              </div>
+            </div>
+
+            <details id="mktLocalMethodDetails" class="rounded-xl border border-slate-800 bg-slate-900/45 px-3.5 py-2 text-[11px] text-slate-300">
+              <summary class="cursor-pointer font-semibold text-emerald-300 select-none">ⓘ 本機大盤快速診斷（免 Key）自適應量化模型說明 ▾</summary>
+              <div class="mt-2 space-y-1 text-slate-400 leading-relaxed">
+                <div>• <strong class="text-slate-200">技術＋量價結構</strong>：加權 20/60MA 位階、KD(9,3,3)、櫃買 20MA 相對強弱，加上 <span class="text-slate-200">量能比 × 漲跌幅</span>（抓出爆量長黑、帶量突破、量縮守月線）與月線正乖離過熱（&gt;6%）扣分。</div>
+                <div>• <strong class="text-slate-200">自適應大盤籌碼</strong>：現貨三大法人 5 日買賣超改以「<span class="text-slate-200">佔大盤 5 日成交金額 %</span>」衡量；外資台指期未平倉使用「<span class="text-slate-200">近 60 日均值標準差 Z-score ＋ 近 5 日淨變動</span>」，避免把常態避險空單誤判為極度偏空；另納入「<span class="text-slate-200">大盤融資 5 日增減 × 月線位階</span>」辨識破線散戶硬接風險。</div>
+                <div>• <strong class="text-slate-200">美股加權與期現價差率</strong>：美股前夜採台灣連動權重加權（<span class="text-slate-200">TSM 35% + 費半 30% + 那指 20% + S&amp;P500 10% + 道瓊 5%</span>），期現價差改看「<span class="text-slate-200">價差百分比 %</span>」以適應不同指數點位；完成診斷後可展開下方計分明細表檢視每一分來源。</div>
+              </div>
+            </details>
+
+            <div id="mktAiStatusBox" class="hidden rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs whitespace-pre-wrap"></div>
+            <div id="mktCacheBar" class="hidden"></div>
+            <div id="mktDecisionCard" class="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-4">
+              <div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 大盤分析」產生大盤多空溫度計、建議持股水位與三指數關鍵支撐壓力位。</div>
+            </div>
+          </div>
+
+          <!-- 大盤頁籤 2：台股新聞 -->
+          <div id="mkt-panel-news" class="mkt-tab-content hidden space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div>
+                <h2 class="text-sm sm:text-base font-bold">📰 台股大盤與籌碼即時新聞（由新到舊）</h2>
+                <p id="mktNewsMeta" class="text-slate-400 mt-0.5">彙整鉅亨網台股、加權指數與台指期即時新聞</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700 text-[11px]">
+                  <button type="button" data-mkt-news-cat="all" class="mkt-news-cat-btn px-2.5 py-1 rounded-md transition">全部</button>
+                  <button type="button" data-mkt-news-cat="大盤焦點" class="mkt-news-cat-btn px-2.5 py-1 rounded-md transition">大盤焦點</button>
+                  <button type="button" data-mkt-news-cat="外資籌碼" class="mkt-news-cat-btn px-2.5 py-1 rounded-md transition">外資籌碼</button>
+                  <button type="button" data-mkt-news-cat="期貨美股" class="mkt-news-cat-btn px-2.5 py-1 rounded-md transition">期貨美股</button>
+                </div>
+                <input id="mktNewsSearchInput" type="text" placeholder="關鍵字篩選標題..." class="w-44 sm:w-52 rounded-lg px-2.5 py-1.5 bg-slate-900 border border-slate-700 text-xs" />
+                <button id="btnRefreshMktNews" type="button" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">🔄 重新抓取新聞</button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 p-3">
+              <span class="font-semibold text-slate-300">外部大盤新聞頻道直達</span>
+              <div class="flex flex-wrap gap-2 text-xs">
+                <a href="https://news.cnyes.com/news/cat/tw_stock" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">鉅亨網台股新聞 ↗</a>
+                <a href="https://tw.stock.yahoo.com/tw-market" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">Yahoo 奇摩股市大盤 ↗</a>
+                <a href="https://money.udn.com/money/cate/5590" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">經濟日報台股 ↗</a>
+                <a href="https://news.google.com/search?q=%E5%8F%B0%E8%82%A1+%E5%8A%A0%E6%AC%8A%E6%8C%87%E6%95%B8&hl=zh-TW&gl=TW&ceid=TW:zh-Hant" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">Google 台股新聞 ↗</a>
+              </div>
+            </div>
+
+            <div id="mktNewsListContainer" class="space-y-2.5"></div>
+          </div>
+        </div>
+      </section>
+    </div><!-- /#marketViewRoot -->
+  </main>
+
+  <!-- AI 財報報告放大閱讀彈窗 -->
+  <div id="finReportModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+    <div class="w-full max-w-4xl rounded-2xl bg-[#0f172a] border border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
+        <div>
+          <h3 id="finReportModalTitle" class="text-base font-bold">AI 財報深度解析報告</h3>
+          <div class="flex flex-wrap items-center gap-2 mt-0.5">
+            <p id="finReportModalMeta" class="text-xs text-slate-400">--</p>
+            <span id="finReportModalShareLink" class="hidden"></span>
+          </div>
+        </div>
+        <button id="btnCloseFinReportModal" type="button" class="px-3 py-1 rounded-lg text-xs bg-slate-800 hover:bg-slate-700">✕ 關閉 (Esc)</button>
+      </div>
+      <div id="finReportModalBody" class="p-6 overflow-y-auto text-[14px] leading-7 space-y-2.5 text-slate-200"></div>
+      <div id="finReportModalSources" class="hidden px-6 pb-4"></div>
+    </div>
+  </div>
+
+  <!-- 免費網頁 AI 對話精靈彈窗（支援 Gemini / ChatGPT / Claude 網頁版分開匯入儲存） -->
+  <div id="geminiWebModal" class="hidden fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+    <div class="w-full max-w-2xl rounded-2xl bg-[#0f172a] border border-slate-700 shadow-2xl overflow-hidden text-xs flex flex-col max-h-[90vh]">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
+        <div>
+          <h3 id="geminiWebModalTitle" class="text-base font-bold text-slate-100">💬 免費網頁 AI 對話（Gemini / ChatGPT / Claude）</h3>
+          <p id="geminiWebModalSub" class="text-[11px] text-slate-400 mt-0.5">複製整理好的數據到 Gemini、ChatGPT 或 Claude 免費網頁版，貼回結果將分別儲存並自動繪製價位與表格</p>
+        </div>
+        <button id="btnCloseGeminiWebModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">✕</button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto">
+        <div id="geminiWebNoKeyNotice" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+          <div class="font-semibold text-amber-300">尚未設定 API Key（不需付費購買也能完整分析）</div>
+          <p class="text-[11px] text-slate-300 leading-relaxed">一鍵「🤖 執行 AI」需搭配 Gemini / Claude / OpenAI API Key 額度。若您使用免費版 Gemini、ChatGPT 或 Claude 網頁對話，直接按下方步驟複製貼回即可；或改用免連網的本機快速診斷。</p>
+          <div class="flex flex-wrap gap-2">
+            <button id="btnGeminiWebFallbackLocal" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">⚡ 改用本機快速診斷（免 Key）</button>
+            <button id="btnGeminiWebGoKeyModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200">⚙️ 我有付費 API Key／設定金鑰</button>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-bold text-slate-200">步驟 1｜複製系統已整理好的數據提問</div>
+            <div class="flex items-center gap-2">
+              <span id="geminiWebCopyStatus" class="text-[11px] text-emerald-400"></span>
+              <button id="btnGeminiWebCopyPrompt" type="button" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold text-slate-100">📋 複製完整提問</button>
+            </div>
+          </div>
+          <details class="text-[11px]">
+            <summary class="cursor-pointer text-slate-400 hover:text-slate-200 select-none">預覽／手動全選複製提問內容 ▾</summary>
+            <textarea id="geminiWebPromptPreview" rows="4" readonly class="mt-2 w-full rounded-lg px-2.5 py-2 bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-300 leading-relaxed"></textarea>
+          </details>
+        </div>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-bold text-slate-200">步驟 2｜選擇要開啟的免費網頁 AI，按 <code class="px-1 rounded bg-slate-800">Ctrl+V</code> 貼上發問</div>
+            <div class="flex flex-wrap items-center gap-2">
+              <a id="linkOpenGeminiWeb" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer"
+                class="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold shadow-sm transition">
+                🔵 開啟 Gemini 網頁版 ↗
+              </a>
+              <a id="linkOpenChatgptWeb" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer"
+                class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-sm transition">
+                🟢 開啟 ChatGPT 網頁版 ↗
+              </a>
+              <a id="linkOpenClaudeWeb" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer"
+                class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold shadow-sm transition">
+                🟠 開啟 Claude 網頁版 ↗
+              </a>
+            </div>
+          </div>
+          <div id="geminiWebPdfTip" class="hidden text-[11px] text-sky-300">💡 在 Gemini、ChatGPT 或 Claude 網頁版輸入框可直接拖入財報／法說會 PDF 檔案一起分析，不受免費 API 額度限制！</div>
+        </div>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="geminiWebReplyInput" class="block font-bold text-slate-200">步驟 3｜選擇回覆來源並貼回結果（各自獨立保存）</label>
+            <div class="inline-flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-slate-400">來源：</span>
+              <button id="btnWebSrcGemini" type="button" data-web-src="gemini_web" class="px-2.5 py-1 rounded-lg border bg-violet-500/15 text-violet-300 border-violet-500 font-semibold transition">🔵 Gemini 網頁</button>
+              <button id="btnWebSrcChatgpt" type="button" data-web-src="chatgpt_web" class="px-2.5 py-1 rounded-lg border bg-slate-900 text-slate-300 border-slate-700 hover:border-emerald-500 transition">🟢 ChatGPT 網頁</button>
+              <button id="btnWebSrcClaude" type="button" data-web-src="claude_web" class="px-2.5 py-1 rounded-lg border bg-slate-900 text-slate-300 border-slate-700 hover:border-amber-500 transition">🟠 Claude 網頁</button>
+            </div>
+          </div>
+          <textarea id="geminiWebReplyInput" rows="6" placeholder="點選下方 &lt;複製回覆&gt; 後貼到這裡即可"
+            class="w-full rounded-xl px-3 py-2 bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200 leading-relaxed"></textarea>
+          <div id="geminiWebReplyCharCount" class="text-xs text-slate-400"></div>
+          <div class="space-y-1 pt-1">
+            <label for="geminiWebShareUrlInput" class="block text-xs text-slate-400">選填：附上原對話分享連結（加密存於本機，方便之後一鍵回去看互動圖表）</label>
+            <input id="geminiWebShareUrlInput" type="url" placeholder="https://chatgpt.com/s/...、https://gemini.google.com/share/... 或 https://claude.ai/share/..."
+              class="w-full rounded-lg px-3 py-1.5 bg-slate-950 border border-slate-700 text-xs text-slate-200 font-mono" />
+          </div>
+          <div id="geminiWebImportErr" class="hidden text-[11px] text-rose-400"></div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 border-t border-slate-800 flex items-center justify-end gap-2 bg-[#0b1120]">
+        <button id="btnCancelGeminiWebModal" type="button" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700">取消</button>
+        <button id="btnGeminiWebApplyReply" type="button" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">✨ 解析並套用至畫面</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-shell-container mx-auto px-4 sm:px-6 pb-8 pt-2">
+    <p class="text-[11px] text-slate-500 text-center leading-relaxed border-t border-slate-800/70 pt-3">
+      本頁面數據、技術指標與 AI 診斷僅供個人研究參考，不構成證券投資顧問建議或買賣邀約，投資人應獨立判斷並自負風險。
+    </p>
+  </footer>
+
+  <!-- Toast 通知容器 -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[100] space-y-2 max-w-sm pointer-events-none"></div>
+</body>
+</html>
