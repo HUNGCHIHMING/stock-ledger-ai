@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import * as esbuild from 'esbuild';
 
@@ -18,8 +19,41 @@ const ENTRIES = [
 ];
 
 const TARGET = ['chrome100', 'edge100', 'firefox100', 'safari15'];
-const now = new Date();
-const BUILD_DATE = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+function formatLocalDate(dateObj) {
+  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+}
+
+function resolveBuildDate() {
+  const envDate = String(process.env.TWSTOCK_BUILD_DATE || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(envDate)) return envDate;
+
+  const epochRaw = String(process.env.SOURCE_DATE_EPOCH || '').trim();
+  if (/^\d+$/.test(epochRaw)) {
+    const d = new Date(Number(epochRaw) * 1000);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+
+  try {
+    const dirtySrc = execFileSync('git', ['status', '--porcelain', '--', 'src/'], {
+      cwd: __dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (!dirtySrc) {
+      const committed = execFileSync('git', ['log', '-1', '--format=%cs', '--', 'src/'], {
+        cwd: __dirname,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(committed)) return committed;
+    }
+  } catch (_) {}
+
+  return formatLocalDate(new Date());
+}
+
+const BUILD_DATE = resolveBuildDate();
 
 function ensureDir(dirPath) {
   if (!fs.existsSync(dirPath)) {

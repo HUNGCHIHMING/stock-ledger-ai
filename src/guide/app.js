@@ -9,12 +9,13 @@ const CORE_GUIDE_STEPS = [
     id: 'step-local-vault',
     badge: '步驟 1',
     icon: 'shield',
-    title: '認識本工具：純本機、零上傳、加密金庫原理',
+    title: '認識本工具：沒有作者伺服器、帳務不傳給作者、加密金庫原理',
     description:
-      '所有頁面、圖表套件與樣式皆離線內置，雙擊 index.html 即可在瀏覽器開啟，沒有任何自有後端伺服器。',
+      '所有頁面、圖表套件與樣式皆離線內置，雙擊 index.html 即可在瀏覽器開啟，沒有作者伺服器；僅查詢股價、呼叫自備金鑰 AI 或唯讀檢查新版時，會直接連線至對應的公開服務。',
     bullets: [
       '敏感帳務、筆記與 API Key 全程透過瀏覽器內建 WebCrypto（PBKDF2-SHA256 60 萬次迭代 + AES-256-GCM）加密存放。',
       '嚴格禁止明文寫入 localStorage；跨分頁免重輸密碼僅在記憶體與單分頁 sessionStorage 間以一次性隨機 nonce 交握傳遞。',
+      '同源腳本安全提醒：金庫解鎖期間，同源載入的 plugins/local.bundle.js 與 data.local.js 皆具同源執行權限，請勿放入來路不明的外掛或腳本。',
       '點擊任一頁面的「立即上鎖」會清除記憶體金鑰，並同步通知已開啟的關聯分頁一併鎖定。',
     ],
     plugin: false,
@@ -134,9 +135,9 @@ const TRUST_BOUNDARY_ROWS = [
   {
     scope: '備份與資安責任',
     boundary:
-      '採純本機零上傳架構（WebCrypto PBKDF2-SHA256 + AES-256-GCM），無任何後端伺服器可代管或重設密碼。Chrome / Edge / Brave 支援自動覆寫 .vault.enc；Safari / Firefox 因瀏覽器限制改採「一鍵下載 .vault.enc」，安全等級相同。',
+      '採本機加密架構（WebCrypto PBKDF2-SHA256 + AES-256-GCM），沒有作者伺服器、帳務不傳給作者，也無法代管或重設密碼。Chrome / Edge / Brave 支援自動覆寫 .vault.enc；Safari / Firefox 因瀏覽器限制改採「一鍵下載 .vault.enc」，安全等級相同。另解鎖期間 sessionWrap 暫存於 sessionStorage，plugins/local.bundle.js 與 data.local.js 以同源權限執行。',
     responsibility:
-      '使用者須自行妥善保存「主密碼」、「緊急救援金鑰（TWST-...）」與 .vault.enc 備份檔；若三者同時遺失或未備份即清除瀏覽器資料，系統無法復原。明文匯出檔（JSON / Excel / CSV）不含加密，請勿公開上傳。',
+      '使用者須自行妥善保存「主密碼」、「緊急救援金鑰（TWST-...）」與 .vault.enc 備份檔；若三者同時遺失或未備份即清除瀏覽器資料，系統無法復原。請勿放入來路不明的外掛或腳本（解鎖狀態下同源腳本可讀取帳務）；明文匯出檔（JSON / Excel / CSV）不含加密，請勿公開上傳。',
   },
   {
     scope: 'AI 分析定位',
@@ -417,6 +418,7 @@ function renderFooterInfo() {
   const footerVer = document.getElementById('guideFooterVersion');
   const footerBuildDate = document.getElementById('guideFooterBuildDate');
   const footerAuthor = document.getElementById('guideFooterAuthor');
+  const footerRepo = document.getElementById('guideFooterRepo');
   const footerEmail = document.getElementById('guideFooterEmail');
   const licOwner = document.getElementById('guideLicenseOwner');
   const licEmail = document.getElementById('guideLicenseEmail');
@@ -426,14 +428,26 @@ function renderFooterInfo() {
   if (footerVer) footerVer.textContent = VERSION_INFO.version;
   if (footerBuildDate) footerBuildDate.textContent = `最後編譯：${VERSION_INFO.buildDate}`;
   if (footerAuthor) footerAuthor.textContent = `開發者：${VERSION_INFO.author}`;
+  if (footerRepo && VERSION_INFO.repoUrl) {
+    footerRepo.setAttribute('href', VERSION_INFO.repoUrl);
+    footerRepo.textContent = 'GitHub Repo ↗';
+  }
   if (footerEmail) {
-    footerEmail.textContent = VERSION_INFO.email;
-    footerEmail.setAttribute('href', `mailto:${VERSION_INFO.email}`);
+    if (VERSION_INFO.email) {
+      footerEmail.textContent = VERSION_INFO.email;
+      footerEmail.setAttribute('href', `mailto:${VERSION_INFO.email}`);
+    } else {
+      footerEmail.remove();
+    }
   }
   if (licOwner) licOwner.textContent = VERSION_INFO.author;
   if (licEmail) {
-    licEmail.textContent = VERSION_INFO.email;
-    licEmail.setAttribute('href', `mailto:${VERSION_INFO.email}`);
+    if (VERSION_INFO.email) {
+      licEmail.textContent = VERSION_INFO.email;
+      licEmail.setAttribute('href', `mailto:${VERSION_INFO.email}`);
+    } else {
+      licEmail.remove();
+    }
   }
 
   const renderExtLink = (url, label) => {

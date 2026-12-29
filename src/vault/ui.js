@@ -62,6 +62,49 @@ const PWD_RULE_CREATE_TEXT =
 const PWD_RULE_UNLOCK_TEXT =
   '提示：主密碼區分大小寫（建立規則為至少 8 個字元，無強制特殊字元限制）。';
 
+export function evaluatePasswordStrength(pwd) {
+  const s = String(pwd ?? '');
+  if (!s) {
+    return { level: 'empty', score: 0, label: '', cls: 'text-slate-400' };
+  }
+  if (s.length < 8) {
+    return {
+      level: 'too_short',
+      score: 1,
+      label: `密碼強度：過短（目前 ${s.length} 碼，至少需 8 碼）`,
+      cls: 'text-rose-400',
+    };
+  }
+  let variety = 0;
+  if (/[a-z]/.test(s)) variety += 1;
+  if (/[A-Z]/.test(s)) variety += 1;
+  if (/[0-9]/.test(s)) variety += 1;
+  if (/[^A-Za-z0-9]/.test(s)) variety += 1;
+
+  if (s.length >= 16 || (s.length >= 12 && variety >= 3)) {
+    return {
+      level: 'strong',
+      score: 4,
+      label: '密碼強度：強（長度與字元組合佳）',
+      cls: 'text-emerald-400',
+    };
+  }
+  if (s.length >= 12 || (s.length >= 10 && variety >= 2) || variety >= 3) {
+    return {
+      level: 'medium',
+      score: 3,
+      label: '密碼強度：中（建議 12 碼以上長片語或混用符號更安全）',
+      cls: 'text-amber-300',
+    };
+  }
+  return {
+    level: 'weak',
+    score: 2,
+    label: '密碼強度：偏弱（已達 8 碼下限，建議加長至 12 碼以上）',
+    cls: 'text-amber-300',
+  };
+}
+
 function renderPwdFieldHtml(inputHtml, inputId, extraWrapClass = '') {
   const wrapClass = extraWrapClass ? `vault-pwd-field ${extraWrapClass}` : 'vault-pwd-field';
   return (
@@ -429,8 +472,32 @@ export function createVaultUi(state, hooks) {
 
   function updatePwdRuleHint(isCreateOrRecover) {
     const hintEl = document.getElementById('twVaultPwdRuleHint');
-    if (!hintEl) return;
-    hintEl.textContent = isCreateOrRecover ? PWD_RULE_CREATE_TEXT : PWD_RULE_UNLOCK_TEXT;
+    if (hintEl) {
+      hintEl.textContent = isCreateOrRecover ? PWD_RULE_CREATE_TEXT : PWD_RULE_UNLOCK_TEXT;
+    }
+    updatePwdStrengthHint(isCreateOrRecover);
+  }
+
+  function updatePwdStrengthHint(forceShow) {
+    const strengthEl = document.getElementById('twVaultPwdStrength');
+    if (!strengthEl) return;
+    const mode = state.gateState && state.gateState.mode;
+    const show = typeof forceShow === 'boolean' ? forceShow : mode === 'create' || mode === 'recover';
+    if (!show) {
+      strengthEl.classList.add('hidden');
+      strengthEl.textContent = '';
+      return;
+    }
+    const pwdInp = document.getElementById('twVaultPwdInput');
+    const res = evaluatePasswordStrength(pwdInp ? pwdInp.value : '');
+    if (!res.label) {
+      strengthEl.classList.add('hidden');
+      strengthEl.textContent = '';
+      return;
+    }
+    strengthEl.className = `vault-subtext mt-1 ${res.cls}`;
+    strengthEl.textContent = res.label;
+    strengthEl.classList.remove('hidden');
   }
 
   async function renderUnlockGate(noticeText = '') {
@@ -622,6 +689,11 @@ export function createVaultUi(state, hooks) {
           setPwdToggleState(btn, nextVisible);
         });
       });
+    }
+
+    const pwdInputEl = document.getElementById('twVaultPwdInput');
+    if (pwdInputEl) {
+      pwdInputEl.addEventListener('input', () => updatePwdStrengthHint());
     }
 
     const dismissBtn = document.getElementById('twVaultBtnDismissGate');
@@ -1309,6 +1381,7 @@ export function createVaultUi(state, hooks) {
                   'twVaultPwdInput',
                 )}
                 <p id="twVaultPwdRuleHint" class="vault-subtext text-slate-400 mt-1.5">${PWD_RULE_UNLOCK_TEXT}</p>
+                <p id="twVaultPwdStrength" class="hidden vault-subtext mt-1"></p>
               </div>
               <div id="twVaultPwdConfirmWrap" class="hidden">
                 <label class="block text-slate-200 font-medium mb-1.5">再次確認主密碼</label>

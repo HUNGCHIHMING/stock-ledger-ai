@@ -33,11 +33,12 @@
   var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
-  var APP_EMAIL = "alan210@gmail.com";
+  var APP_EMAIL = "";
   var APP_REPO_OWNER = "HUNGCHIHMING";
   var APP_REPO_NAME = "stock-ledger-ai";
   var APP_REPO_URL = `https://github.com/${APP_REPO_OWNER}/${APP_REPO_NAME}`;
   var APP_RELEASES_URL = `${APP_REPO_URL}/releases`;
+  var APP_SECURITY_URL = `${APP_REPO_URL}/security/advisories/new`;
   var APP_LATEST_RELEASE_API = `https://api.github.com/repos/${APP_REPO_OWNER}/${APP_REPO_NAME}/releases/latest`;
   var VERSION_INFO = Object.freeze({
     name: APP_NAME,
@@ -50,6 +51,7 @@
     repoName: APP_REPO_NAME,
     repoUrl: APP_REPO_URL,
     releasesUrl: APP_RELEASES_URL,
+    securityUrl: APP_SECURITY_URL,
     latestReleaseApi: APP_LATEST_RELEASE_API
   });
 
@@ -1820,6 +1822,47 @@
   var EYE_HIDE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.16 3.19" /><path d="M6.61 6.61A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.39-1.61" /><path d="M14.12 14.12a3 3 0 0 1-4.24-4.24" /><line x1="2" y1="2" x2="22" y2="22" /></svg>';
   var PWD_RULE_CREATE_TEXT = "密碼規則：至少 8 個字元（區分大小寫）；無強制大小寫、數字或特殊符號要求，支援空白與符號，建議混用英數符號或 12 碼以上長片語。";
   var PWD_RULE_UNLOCK_TEXT = "提示：主密碼區分大小寫（建立規則為至少 8 個字元，無強制特殊字元限制）。";
+  function evaluatePasswordStrength(pwd) {
+    const s = String(pwd ?? "");
+    if (!s) {
+      return { level: "empty", score: 0, label: "", cls: "text-slate-400" };
+    }
+    if (s.length < 8) {
+      return {
+        level: "too_short",
+        score: 1,
+        label: `密碼強度：過短（目前 ${s.length} 碼，至少需 8 碼）`,
+        cls: "text-rose-400"
+      };
+    }
+    let variety = 0;
+    if (/[a-z]/.test(s)) variety += 1;
+    if (/[A-Z]/.test(s)) variety += 1;
+    if (/[0-9]/.test(s)) variety += 1;
+    if (/[^A-Za-z0-9]/.test(s)) variety += 1;
+    if (s.length >= 16 || s.length >= 12 && variety >= 3) {
+      return {
+        level: "strong",
+        score: 4,
+        label: "密碼強度：強（長度與字元組合佳）",
+        cls: "text-emerald-400"
+      };
+    }
+    if (s.length >= 12 || s.length >= 10 && variety >= 2 || variety >= 3) {
+      return {
+        level: "medium",
+        score: 3,
+        label: "密碼強度：中（建議 12 碼以上長片語或混用符號更安全）",
+        cls: "text-amber-300"
+      };
+    }
+    return {
+      level: "weak",
+      score: 2,
+      label: "密碼強度：偏弱（已達 8 碼下限，建議加長至 12 碼以上）",
+      cls: "text-amber-300"
+    };
+  }
   function renderPwdFieldHtml(inputHtml, inputId, extraWrapClass = "") {
     const wrapClass = extraWrapClass ? `vault-pwd-field ${extraWrapClass}` : "vault-pwd-field";
     return `<div class="${wrapClass}">` + inputHtml + `<button type="button" class="vault-pwd-toggle" data-vault-pwd-toggle="${inputId}" aria-label="顯示密碼" aria-pressed="false" title="顯示密碼">${EYE_SHOW_SVG}</button></div>`;
@@ -2131,8 +2174,31 @@
     }
     function updatePwdRuleHint(isCreateOrRecover) {
       const hintEl = document.getElementById("twVaultPwdRuleHint");
-      if (!hintEl) return;
-      hintEl.textContent = isCreateOrRecover ? PWD_RULE_CREATE_TEXT : PWD_RULE_UNLOCK_TEXT;
+      if (hintEl) {
+        hintEl.textContent = isCreateOrRecover ? PWD_RULE_CREATE_TEXT : PWD_RULE_UNLOCK_TEXT;
+      }
+      updatePwdStrengthHint(isCreateOrRecover);
+    }
+    function updatePwdStrengthHint(forceShow) {
+      const strengthEl = document.getElementById("twVaultPwdStrength");
+      if (!strengthEl) return;
+      const mode = state2.gateState && state2.gateState.mode;
+      const show = typeof forceShow === "boolean" ? forceShow : mode === "create" || mode === "recover";
+      if (!show) {
+        strengthEl.classList.add("hidden");
+        strengthEl.textContent = "";
+        return;
+      }
+      const pwdInp = document.getElementById("twVaultPwdInput");
+      const res = evaluatePasswordStrength(pwdInp ? pwdInp.value : "");
+      if (!res.label) {
+        strengthEl.classList.add("hidden");
+        strengthEl.textContent = "";
+        return;
+      }
+      strengthEl.className = `vault-subtext mt-1 ${res.cls}`;
+      strengthEl.textContent = res.label;
+      strengthEl.classList.remove("hidden");
     }
     async function renderUnlockGate(noticeText = "") {
       ensureVaultUiMounted();
@@ -2319,6 +2385,10 @@
             setPwdToggleState(btn, nextVisible);
           });
         });
+      }
+      const pwdInputEl = document.getElementById("twVaultPwdInput");
+      if (pwdInputEl) {
+        pwdInputEl.addEventListener("input", () => updatePwdStrengthHint());
       }
       const dismissBtn = document.getElementById("twVaultBtnDismissGate");
       if (dismissBtn) {
@@ -2988,6 +3058,7 @@
         "twVaultPwdInput"
       )}
                 <p id="twVaultPwdRuleHint" class="vault-subtext text-slate-400 mt-1.5">${PWD_RULE_UNLOCK_TEXT}</p>
+                <p id="twVaultPwdStrength" class="hidden vault-subtext mt-1"></p>
               </div>
               <div id="twVaultPwdConfirmWrap" class="hidden">
                 <label class="block text-slate-200 font-medium mb-1.5">再次確認主密碼</label>

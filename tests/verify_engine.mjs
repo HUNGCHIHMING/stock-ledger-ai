@@ -1680,4 +1680,94 @@ try {
   assert.strictEqual(mOdd.estFee, 1, 'Odd-lot unrealized estFee must inherit minFee=1 instead of hardcoded 20');
 }
 
+// 17. 二代健保補充保費 2.11% 邊界測試（19,999 vs 20,000、ETF 開關）與 10,000 筆交易效能／閉合壓測
+{
+  const divBase = {
+    stocks: [
+      { code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000 },
+      { code: '0050', name: '元大台灣50', category: 'ETF', market: 'TWSE', currentPrice: 190 },
+    ],
+    transactions: [
+      { id: 'nhi-1', code: '2330', date: '2026-01-02', type: '買進', price: 1000, shares: 1000, netCashflow: -1000257 },
+      { id: 'nhi-2', code: '0050', date: '2026-01-02', type: '買進', price: 190, shares: 1000, netCashflow: -190048 },
+    ],
+  };
+  const inferredBelow = inferHistoricalDividends(
+    divBase,
+    { '2330': [{ exDate: '2026-06-15', payDate: '2026-07-10', cash: 19.999 }] },
+    { todayISO: '2026-08-01', wireFee: 10, deductHealthIndiv: true, deductHealthEtf: false }
+  );
+  assert.strictEqual(inferredBelow[0].grossDividend, 19999);
+  assert.strictEqual(inferredBelow[0].incomeTax, 0, 'Dividend 19,999 must NOT trigger 2.11% NHI fee');
+
+  const inferredAt = inferHistoricalDividends(
+    divBase,
+    {
+      '2330': [{ exDate: '2026-06-15', payDate: '2026-07-10', cash: 20 }],
+      '0050': [{ exDate: '2026-06-16', payDate: '2026-07-12', cash: 20 }],
+    },
+    { todayISO: '2026-08-01', wireFee: 10, deductHealthIndiv: true, deductHealthEtf: false }
+  );
+  const tsmcDiv = inferredAt.find((x) => x.code === '2330');
+  const etfDivOff = inferredAt.find((x) => x.code === '0050');
+  assert.strictEqual(tsmcDiv.grossDividend, 20000);
+  assert.strictEqual(tsmcDiv.incomeTax, 422, 'Dividend 20,000 must deduct floor(20000 * 0.0211) = 422');
+  assert.strictEqual(tsmcDiv.netCashflow, 20000 - 422 - 10);
+  assert.strictEqual(etfDivOff.incomeTax, 0, 'ETF dividend must skip NHI fee when deductHealthEtf=false');
+
+  const inferredEtfOn = inferHistoricalDividends(
+    divBase,
+    { '0050': [{ exDate: '2026-06-16', payDate: '2026-07-12', cash: 20 }] },
+    { todayISO: '2026-08-01', wireFee: 10, deductHealthIndiv: true, deductHealthEtf: true }
+  );
+  assert.strictEqual(inferredEtfOn[0].incomeTax, 422, 'ETF dividend must deduct NHI fee when deductHealthEtf=true');
+
+  // 10,000 筆交易效能與 AVG/FIFO/零借款閉合壓測
+  const txCount = 10000;
+  const stressTxs = [];
+  let expectedRealized = 0;
+  const startDay = Date.UTC(2020, 0, 2);
+  for (let i = 0; i < txCount; i++) {
+    const pairIdx = Math.floor(i / 2);
+    const isBuy = i % 2 === 0;
+    const d = new Date(startDay + Math.floor(pairIdx / 5) * 86400000).toISOString().slice(0, 10);
+    const code = `99${String(pairIdx % 20).padStart(2, '0')}`;
+    const buyCf = -100000;
+    const sellCf = 101000;
+    if (isBuy) {
+      stressTxs.push({ id: `st-${i}`, code, date: d, type: '買進', price: 100, shares: 1000, netCashflow: buyCf });
+    } else {
+      stressTxs.push({ id: `st-${i}`, code, date: d, type: '賣出', price: 101, shares: 1000, netCashflow: sellCf });
+      expectedRealized += sellCf + buyCf;
+    }
+  }
+  const stressStocks = Array.from({ length: 20 }, (_, idx) => ({
+    code: `99${String(idx).padStart(2, '0')}`,
+    name: `壓測股${idx}`,
+    category: '個股',
+    market: 'TWSE',
+    currentPrice: 100,
+  }));
+  const stressData = {
+    stocks: stressStocks,
+    transactions: stressTxs,
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const t0 = Date.now();
+  const sAvg = calcPortfolioSummary(stressData, 'avg', '2026-12-20');
+  const sFifo = calcPortfolioSummary(stressData, 'fifo', '2026-12-20');
+  const elapsedMs = Date.now() - t0;
+  assert(elapsedMs < 2500, `10,000-tx AVG+FIFO stress test too slow: ${elapsedMs}ms (limit 2500ms)`);
+  assert.strictEqual(sAvg.holdingCount, 0, 'Closed 10k-tx portfolio must have 0 open holdings (AVG)');
+  assert.strictEqual(sFifo.holdingCount, 0, 'Closed 10k-tx portfolio must have 0 open holdings (FIFO)');
+  assert.strictEqual(sAvg.latestLoanBalance, 0, 'Stress portfolio must have 0 loan balance');
+  assert.strictEqual(sAvg.totalMarginLoan, 0, 'Stress portfolio must have 0 margin loan');
+  assert.strictEqual(Math.round(sAvg.totalRealizedPnl), expectedRealized, '10k-tx AVG realized PnL must close exactly');
+  assert.strictEqual(Math.round(sFifo.totalRealizedPnl), expectedRealized, '10k-tx FIFO realized PnL must close exactly');
+}
+
 console.log('ALL FINANCIAL ENGINE + CREDIT + MULTI-LOAN + DIV-INFER + SYMBOL-DICT + ETF-LOOKTHROUGH + DAYTRADE-TREND + BACKUP-EXPORT-ROUNDTRIP + PRICES-SYNC ASSERTIONS PASSED (ESM)!');

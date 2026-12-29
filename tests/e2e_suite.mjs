@@ -576,7 +576,7 @@ try {
     assert(guideCheck.licenseGridText.includes('Apache License 2.0'), 'guide.html license card must show Apache License 2.0');
     assert(!guideCheck.licenseGridText.includes('MIT License'), 'guide.html license card must not show MIT License');
     assert(guideCheck.licenseLinks.includes('https://www.apache.org/licenses/LICENSE-2.0'), 'guide.html license card must link to Apache 2.0');
-    assert(guideCheck.footerText.includes('Alan') && guideCheck.footerText.includes('alan210@gmail.com'), 'guide.html footer must show author and email');
+    assert(guideCheck.footerText.includes('Alan') && !guideCheck.footerText.includes('alan210@gmail.com'), 'guide.html footer must show author without exposing personal email');
     assert(guideCheck.svgCount >= 4, 'guide.html must render inline SVG icons for steps');
     assert.strictEqual(guideCheck.pluginStepCount, 0, 'Public pure mode guide.html must have 0 plugin steps');
     assert.strictEqual(guideCheck.vendorRows, 5, 'guide.html must list 5 third-party libraries');

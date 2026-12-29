@@ -2961,11 +2961,12 @@ ollama pull qwen2.5:7b</pre>
   var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
-  var APP_EMAIL = "alan210@gmail.com";
+  var APP_EMAIL = "";
   var APP_REPO_OWNER = "HUNGCHIHMING";
   var APP_REPO_NAME = "stock-ledger-ai";
   var APP_REPO_URL = `https://github.com/${APP_REPO_OWNER}/${APP_REPO_NAME}`;
   var APP_RELEASES_URL = `${APP_REPO_URL}/releases`;
+  var APP_SECURITY_URL = `${APP_REPO_URL}/security/advisories/new`;
   var APP_LATEST_RELEASE_API = `https://api.github.com/repos/${APP_REPO_OWNER}/${APP_REPO_NAME}/releases/latest`;
   var VERSION_INFO = Object.freeze({
     name: APP_NAME,
@@ -2978,6 +2979,7 @@ ollama pull qwen2.5:7b</pre>
     repoName: APP_REPO_NAME,
     repoUrl: APP_REPO_URL,
     releasesUrl: APP_RELEASES_URL,
+    securityUrl: APP_SECURITY_URL,
     latestReleaseApi: APP_LATEST_RELEASE_API
   });
 

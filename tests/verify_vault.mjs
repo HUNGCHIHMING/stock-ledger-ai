@@ -9,8 +9,12 @@ import {
 } from '../src/vault/storage.js';
 import {
   encryptPayload,
+  decryptEnvelopeWithKey,
+  deriveRawKeyBytes,
   importAesKeyNonExtractable,
+  validateKdfIterations,
 } from '../src/vault/crypto.js';
+import { evaluatePasswordStrength } from '../src/vault/ui.js';
 import { bytesToB64 } from '../src/shared/format.js';
 import {
   isBackupOverdue,
@@ -577,7 +581,59 @@ try {
 
   await TWStockVault.lock('unit test cleanup', { skipGate: true });
 
-  console.log('verify_vault PASSED: patchMeta merge, markBackupCompleted perm preservation, probe/reauth state machine, cross-tab idle timer, onboarding gating, silent setItem, remindDisabled warning ack');
+  // 8. 密碼強度評估函式驗證（保留 8 碼最低下限，不阻擋舊密碼）
+  assert.strictEqual(evaluatePasswordStrength('').level, 'empty');
+  assert.strictEqual(evaluatePasswordStrength('abc1234').level, 'too_short');
+  assert.strictEqual(evaluatePasswordStrength('12345678').level, 'weak');
+  assert.strictEqual(evaluatePasswordStrength('Abc12345!@').level, 'medium');
+  assert.strictEqual(evaluatePasswordStrength('correct horse battery staple').level, 'strong');
+  assert.strictEqual(evaluatePasswordStrength('Ab1!cdefghij').level, 'strong');
+
+  // 9. 舊版 v1.0.0 .vault.enc 信封（v:1、無 AAD、無 comp 欄位）相容解密，以及 v2 竄改防禦
+  {
+    const legacyPwd = 'LegacyV100Pass!';
+    const legacySalt = new Uint8Array(16).fill(0x42);
+    const legacySaltB64 = bytesToB64(legacySalt);
+    const legacyIter = 100000;
+    const rawKey = await deriveRawKeyBytes(legacyPwd, legacySalt, legacyIter);
+    const vKey = await importAesKeyNonExtractable(rawKey);
+    rawKey.fill(0);
+    const v1Store = {
+      tw_stock_portfolio_v1: JSON.stringify({ stocks: [{ code: '2330', name: '台積電' }], transactions: [] }),
+      tw_stock_notes_v1: JSON.stringify({ '2330': { thesis: 'v1.0.0 相容測試' } }),
+    };
+    const legacyIv = new Uint8Array(12).fill(0x11);
+    const legacyPt = new TextEncoder().encode(JSON.stringify({ v: 1, store: v1Store }));
+    const legacyCtBuf = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: legacyIv }, vKey, legacyPt);
+    const v1Env = {
+      magic: 'TWSTOCK_VAULT_V1',
+      v: 1,
+      kdf: 'PBKDF2-SHA256',
+      iter: legacyIter,
+      salt: legacySaltB64,
+      iv: bytesToB64(legacyIv),
+      ct: bytesToB64(new Uint8Array(legacyCtBuf)),
+      recovery: null,
+    };
+    assert.strictEqual(validateKdfIterations(v1Env.iter), legacyIter);
+    const decoded = await decryptEnvelopeWithKey(vKey, v1Env);
+    assert.strictEqual(decoded.v, 1);
+    assert.deepStrictEqual(decoded.store, v1Store, 'Legacy v1.0.0 .vault.enc envelope (v:1, no AAD, no comp) must decrypt losslessly');
+
+    // v2 信封若被移除 comp 欄位，GCM AAD 驗證必須拒絕解密
+    const v2Env = await encryptPayload(vKey, { v: 1, store: v1Store }, legacySaltB64, legacyIter, null);
+    const tamperedV2 = { ...v2Env };
+    delete tamperedV2.comp;
+    let tamperRejected = false;
+    try {
+      await decryptEnvelopeWithKey(vKey, tamperedV2);
+    } catch (_) {
+      tamperRejected = true;
+    }
+    assert.strictEqual(tamperRejected, true, 'Tampered v2 envelope missing comp must fail GCM AAD authentication');
+  }
+
+  console.log('verify_vault PASSED: patchMeta merge, markBackupCompleted perm preservation, probe/reauth state machine, cross-tab idle timer, onboarding gating, silent setItem, remindDisabled warning ack, password strength & v1.0.0 envelope compat');
 } finally {
   globalThis.localStorage = origLocalStorage;
   globalThis.sessionStorage = origSessionStorage;
