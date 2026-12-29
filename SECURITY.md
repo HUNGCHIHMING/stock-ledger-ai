@@ -9,10 +9,10 @@
 
 ## 漏洞回報管道
 
-若您發現任何安全弱點（例如 XSS、CSP 繞過、金庫加解密 flaws、跨分頁 IPC 問題或個資洩漏風險），請**不要**直接公開開立 Issue，請先寄信至：
+若您發現任何安全弱點（例如 XSS、CSP 繞過、金庫加解密 flaws、跨分頁 IPC 問題或個資洩漏風險），請**不要**直接公開開立 Issue，請透過 GitHub 內建私密通報功能提交：
 
-- **Email**：`alan210@gmail.com`
-- **主旨建議**：`[Security] stock-ledger-ai 簡短說明`
+- **私密通報連結**：[GitHub Security Advisories（私密漏洞通報）](https://github.com/HUNGCHIHMING/stock-ledger-ai/security/advisories/new)
+- **操作路徑**：前往本專案 **Security → Advisories → Report a vulnerability**
 
 請盡可能附上重現步驟、瀏覽器版本、開啟方式（`file://` 或本機 `http://`）與影響範圍。收到後會盡速確認並回覆修補時程。
 
