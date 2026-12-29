@@ -2,6 +2,18 @@
 
 本專案遵循 [Semantic Versioning](https://semver.org/) 語意化版本規範。
 
+## [1.0.2] - 2026-12-29
+
+### 資安與隱私強化
+- **移除公開信箱與補齊社群治理 (`src/shared/version.js`、`guide.html`、`src/guide/app.js`、`CODE_OF_CONDUCT.md`、`SECURITY.md`)**：移除個人 Gmail，頁尾改連 GitHub Repo；漏洞回報改用 GitHub Private Vulnerability Reporting 私密通報管道，並新增 Contributor Covenant v2.1 社群行為準則。
+- **補齊同源腳本安全警告與措辭精準化 (`README.md`、`src/guide/app.js`)**：明示金庫解鎖期間 `sessionWrap` 暫存於 `sessionStorage`，且 `plugins/local.bundle.js` 與 `data.local.js` 以同源權限執行，提醒切勿放入來路不明的外掛或腳本；並將「資料零上傳」措辭精確調整為「沒有作者伺服器、帳務不傳給作者」。
+- **AI 提示注入隔離與資料基準日標示 (`src/ai/prompts.js`)**：新增 `wrapUntrustedExternalData` 隔離新聞標題與法說補充文字（自動中和偽造閉合標籤），於結構化系統與各分析 Prompt 補上安全紀律與資料基準日。
+- **主密碼強度即時提示 (`src/vault/ui.js`)**：新增 `evaluatePasswordStrength` 並於建立／重設主密碼時即時顯示強度提示（保留 8 碼最低下限，不影響舊金庫相容性）。
+
+### CI 與長期穩定性測試
+- **決定性建置與 CI 同步守門 (`build.mjs`、`.github/workflows/ci.yml`)**：新增 `resolveBuildDate()` 決定性日期解析；CI 改用 `fetch-depth: 0` 並於打包後執行 `git diff --exit-code -- js/` 確保原始碼與 bundle 同步；新增每週 `windows-latest` + `macos-latest` 跨平台排程回歸與手動 `workflow_dispatch`。
+- **長期相容性與邊界測試 (`tests/verify_vault.mjs`、`verify_engine.mjs`、`verify_analysis_engine.mjs`)**：新增 `v1.0.0`（`v: 1` 無 AAD／無 `comp`）信封相容解密與 `v2` 竄改拒絕驗證、密碼強度測試、二代健保補充保費 2.11% 邊界（`19,999` / `20,000` / ETF 開關）、10,000 筆交易 AVG/FIFO/零借款閉合壓測，以及提示注入隔離測試。
+
 ## [1.0.1] - 2026-12-29
 
 ### 帳務與計算修正
