@@ -8,7 +8,7 @@
 **沒有伺服器、不用註冊帳號**，所有資料與金鑰都只存在你自己的電腦裡，並用主密碼加密保護。
 
 <p>
-  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.0.2-2563eb?style=flat-square" /></a>
+  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.0.3-2563eb?style=flat-square" /></a>
   <a href="LICENSE"><img alt="授權" src="https://img.shields.io/badge/授權-Apache--2.0-16a34a?style=flat-square" /></a>
   <a href="#快速開始"><img alt="安裝" src="https://img.shields.io/badge/安裝-免安裝%20雙擊即用-f59e0b?style=flat-square" /></a>
   <a href="#資料安全嗎"><img alt="隱私" src="https://img.shields.io/badge/隱私-資料只留本機-7c3aed?style=flat-square" /></a>

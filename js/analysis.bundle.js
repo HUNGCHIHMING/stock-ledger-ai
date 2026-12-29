@@ -3939,7 +3939,7 @@ ${stratSummary || "（目前未載入本機策略或無觸發條件）"}
   "score": 0到100整數,
   "summary": "2~3句核心技術面與籌碼結論",
   "resonance": {
-    "technical": { "status": "bull | neutral | bear", "note": "均線/KD/MACD/RSI 與技術策略訊號共振說明" },
+    "technical": { "status": "bull | neutral | bear", "note": "均線/KD/MACD/RSI 與技術策略訊號綜合判讀" },
     "volumePrice": { "status": "bull | neutral | bear", "note": "量能比與量價結構判讀" },
     "chips": { "status": "bull | neutral | bear", "note": "三大法人近期買賣超動向" }
   },
@@ -4100,7 +4100,7 @@ ${portfolioLine}
   "summary": "2~3句大盤多空結論與操作核心",
   "dimensions": {
     "technical": { "status": "bull | neutral | bear", "note": "加權/櫃買/台指期均線與指標研判" },
-    "chips": { "status": "bull | neutral | bear", "note": "外資現貨＋期貨未平倉＋融資籌碼共振說明" },
+    "chips": { "status": "bull | neutral | bear", "note": "外資現貨＋期貨未平倉＋融資籌碼綜合判讀" },
     "macro": { "status": "bull | neutral | bear", "note": "美股四大指數／台積電 ADR 與期現貨價差影響" },
     "news": { "status": "bull | neutral | bear", "note": "近期台股重大新聞催化或風險" }
   },
@@ -6929,7 +6929,7 @@ ${bullet}`;
     if (strat.recentBuy.length > 0) {
       const d = strat.buyDelta;
       techDelta += d;
-      addFactor("技術面", "策略掃描買點共振", `${strat.recentBuy.length} 項近期觸發`, d, `命中：${strat.recentBuy.slice(0, 2).join("、")}`);
+      addFactor("技術面", "策略掃描多重買點", `${strat.recentBuy.length} 項近期觸發`, d, `命中：${strat.recentBuy.slice(0, 2).join("、")}`);
       techParts.push(`命中買點(${strat.recentBuy.length})`);
     } else if (strat.olderBuy.length > 0) {
       techDelta += 2;
@@ -7068,7 +7068,7 @@ ${bullet}`;
         const tStreak = calcStreak(instList, "trust");
         if (fStreak >= 3 && tStreak >= 3) {
           chipDelta += 4;
-          addFactor("籌碼面", "外資＋投信連續同買", `外資連${fStreak}買 / 投信連${tStreak}買`, 4, "土洋連續共振買超、籌碼高度安定");
+          addFactor("籌碼面", "外資＋投信連續同買", `外資連${fStreak}買 / 投信連${tStreak}買`, 4, "土洋連續同步買超、籌碼高度安定");
           chipParts.push(`土洋連買`);
         } else if (fStreak <= -3 && tStreak <= -3) {
           chipDelta -= 4;
@@ -7287,7 +7287,7 @@ ${bullet}`;
           rationale
         },
         breakdown,
-        methodology: Array.isArray(strategyResults) && strategyResults.length > 0 ? "從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉，以及中性解析後之策略共振訊號逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。" : "從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。"
+        methodology: Array.isArray(strategyResults) && strategyResults.length > 0 ? "從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉，以及中性解析後之策略掃描訊號逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。" : "從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。"
       },
       modelTag: "本機技術快診（免 Key）",
       updatedAt: todayLocalISO(),
@@ -7688,7 +7688,7 @@ ${bullet}`;
         const latestFutDiff = Number(latestOi.foreignOiDiff) || 0;
         if (latestSpotF >= 100 && latestFutDiff >= 2e3) {
           chipsScore += 2;
-          addFactor("籌碼面", "外資期現貨同步共振", `現貨+${latestSpotF.toFixed(0)}億 / 期+${latestFutDiff}口`, 2, "最新一日外資現貨買超且期貨偏多共振");
+          addFactor("籌碼面", "外資期現貨同步偏多", `現貨+${latestSpotF.toFixed(0)}億 / 期+${latestFutDiff}口`, 2, "最新一日外資現貨買超且期貨同步偏多");
         } else if (latestSpotF <= -100 && latestFutDiff <= -2e3) {
           chipsScore -= 2;
           addFactor("籌碼面", "外資期現貨同步調節", `現貨${latestSpotF.toFixed(0)}億 / 期${latestFutDiff}口`, -2, "最新一日外資現貨賣超且期貨加空");
@@ -7815,7 +7815,7 @@ ${bullet}`;
         levels,
         actionPlan: planLines.join("\n"),
         breakdown,
-        methodology: "自適應量化評分（基準 50 分）：加權均線斜率/排列/MACD/KD 鈍化、台指期日夜盤動能、權值與櫃買背離、法人 5 日現貨佔大盤成交額比與投信連買、外資期貨未平倉 60 日 Z-score（避免常態避險空單誤判）與期現共振、融資與月線結構、美股加權（TSM 35% / 費半 30% / 那指 20% / S&P 10% / 道瓊 5%）、期現價差及頭條新聞多空極性。"
+        methodology: "自適應量化評分（基準 50 分）：加權均線斜率/排列/MACD/KD 鈍化、台指期日夜盤動能、權值與櫃買背離、法人 5 日現貨佔大盤成交額比與投信連買、外資期貨未平倉 60 日 Z-score（避免常態避險空單誤判）與期現貨同步動向、融資與月線結構、美股加權（TSM 35% / 費半 30% / 那指 20% / S&P 10% / 道瓊 5%）、期現價差及頭條新聞多空極性。"
       },
       modelTag: "本機量化快診（免 Key）",
       updatedAt: todayLocalISO(),
@@ -10135,7 +10135,7 @@ ${bullet}`;
         const elapsed = Math.max(0, Math.floor((Date.now() - job.startedAt) / 1e3));
         metaEl.textContent = `執行中 (${elapsed}s)...`;
         statusBox.className = "rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs text-sky-200 whitespace-pre-wrap";
-        statusBox.textContent = `⏳ 正在分析 ${code} ${state2.bundle?.name || ""} 技術面與籌碼共振（已耗時 ${elapsed} 秒，可先切換其他標的）...`;
+        statusBox.textContent = `⏳ 正在分析 ${code} ${state2.bundle?.name || ""} 技術面與籌碼結構（已耗時 ${elapsed} 秒，可先切換其他標的）...`;
       } else if (job && job.status === "error") {
         btn.disabled = false;
         btn.textContent = hasCurProvCache ? "🔄 重跑 AI 買賣決策（已有快取）" : "🤖 執行 AI 買賣決策分析";
@@ -10152,7 +10152,7 @@ ${bullet}`;
       const ratEl = document.getElementById("techPlanRationale");
       if (!saved || !saved.decision) {
         if (!job) metaEl.textContent = "尚未執行技術分析";
-        decEl.innerHTML = `<div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 買賣決策分析」產生多空格局評分與三面向共振燈號。</div>`;
+        decEl.innerHTML = `<div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 買賣決策分析」產生多空格局評分與三面向多空燈號。</div>`;
         planGrid.innerHTML = "";
         ratEl.textContent = "（執行本機快速診斷或 AI 分析後自動帶入具體進出場與停損價位，也可先於右側試算器自行輸入試算）";
       } else {
@@ -10163,7 +10163,7 @@ ${bullet}`;
         const stanceCls = /偏多/.test(stance) ? "rise-bg" : /偏空|警戒/.test(stance) ? "fall-bg" : "bg-sky-500/15 text-sky-300 border-sky-500/30";
         const lightBadge = (st, label) => {
           const cls = st === "bull" ? "rise-bg" : st === "bear" ? "fall-bg" : "bg-amber-500/15 text-amber-300 border-amber-500/30";
-          const txt = st === "bull" ? "偏多共振" : st === "bear" ? "偏空警戒" : "中性觀察";
+          const txt = st === "bull" ? "偏多訊號" : st === "bear" ? "偏空警戒" : "中性觀察";
           return `<div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-slate-200">${label}</span>
           <span class="text-[10px] px-1.5 py-0.5 rounded border font-semibold ${cls}">${txt}</span>

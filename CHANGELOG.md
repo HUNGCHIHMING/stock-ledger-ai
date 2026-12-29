@@ -2,6 +2,18 @@
 
 本專案遵循 [Semantic Versioning](https://semver.org/) 語意化版本規範。
 
+## [1.0.3] - 2026-12-29
+
+### 帳務匯入與還原修正
+- **多重集合（multiset）去重比對 (`src/dock/backup_restore.js`、`src/portfolio/batch_import.js`)**：交易明細、當沖、借款帳本、每月繳款與資金進出於批次匯入與備份合併還原時，改採「ID 優先＋簽名計數扣減」比對既有紀錄，不再對匯入清單內部自行去重，完整保留同日同價同股數的多筆合法成交。
+
+### 介面文案與跨平台細節
+- **看盤與 AI 診斷文案精修 (`analysis.html`、`src/ai/local_diag.js`、`src/ai/prompts.js`、`src/analysis/tabs_stock.js`)**：統一將技術／籌碼「共振」相關顯示與提示詞調整為「三面向多空燈號」「偏多訊號」「同步」與「綜合判讀」，語意更貼近實際指標計算。
+- **跨平台更新腳本權限復原 (`update_prices.sh`、`update_prices.command`)**：補回 `main` 分支中 macOS / Linux 收盤價更新腳本之 `100755` 可執行權限。
+
+### 測試補齊
+- **去重與診斷回歸測試 (`tests/verify_engine.mjs`、`tests/verify_analysis_engine.mjs`)**：新增批次匯入與備份還原之同日同價多筆成交保留邊界測試，並同步更新分析引擎斷言。
+
 ## [1.0.2] - 2026-12-29
 
 ### 資安與隱私強化

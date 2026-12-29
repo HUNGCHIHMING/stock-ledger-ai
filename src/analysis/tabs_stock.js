@@ -260,7 +260,7 @@ export function createStockTabs({
       const elapsed = Math.max(0, Math.floor((Date.now() - job.startedAt) / 1000));
       metaEl.textContent = `執行中 (${elapsed}s)...`;
       statusBox.className = 'rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs text-sky-200 whitespace-pre-wrap';
-      statusBox.textContent = `⏳ 正在分析 ${code} ${state.bundle?.name || ''} 技術面與籌碼共振（已耗時 ${elapsed} 秒，可先切換其他標的）...`;
+      statusBox.textContent = `⏳ 正在分析 ${code} ${state.bundle?.name || ''} 技術面與籌碼結構（已耗時 ${elapsed} 秒，可先切換其他標的）...`;
     } else if (job && job.status === 'error') {
       btn.disabled = false;
       btn.textContent = hasCurProvCache ? '🔄 重跑 AI 買賣決策（已有快取）' : '🤖 執行 AI 買賣決策分析';
@@ -279,7 +279,7 @@ export function createStockTabs({
 
     if (!saved || !saved.decision) {
       if (!job) metaEl.textContent = '尚未執行技術分析';
-      decEl.innerHTML = `<div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 買賣決策分析」產生多空格局評分與三面向共振燈號。</div>`;
+      decEl.innerHTML = `<div class="text-slate-400 py-4 text-center">點擊上方「⚡ 本機快速診斷（免 Key）」或「🤖 執行 AI 買賣決策分析」產生多空格局評分與三面向多空燈號。</div>`;
       planGrid.innerHTML = '';
       ratEl.textContent = '（執行本機快速診斷或 AI 分析後自動帶入具體進出場與停損價位，也可先於右側試算器自行輸入試算）';
     } else {
@@ -291,7 +291,7 @@ export function createStockTabs({
 
       const lightBadge = (st, label) => {
         const cls = st === 'bull' ? 'rise-bg' : st === 'bear' ? 'fall-bg' : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
-        const txt = st === 'bull' ? '偏多共振' : st === 'bear' ? '偏空警戒' : '中性觀察';
+        const txt = st === 'bull' ? '偏多訊號' : st === 'bear' ? '偏空警戒' : '中性觀察';
         return `<div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-slate-200">${label}</span>
           <span class="text-[10px] px-1.5 py-0.5 rounded border font-semibold ${cls}">${txt}</span>

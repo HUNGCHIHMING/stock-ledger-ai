@@ -119,7 +119,7 @@ ${stratSummary || '（目前未載入本機策略或無觸發條件）'}
   "score": 0到100整數,
   "summary": "2~3句核心技術面與籌碼結論",
   "resonance": {
-    "technical": { "status": "bull | neutral | bear", "note": "均線/KD/MACD/RSI 與技術策略訊號共振說明" },
+    "technical": { "status": "bull | neutral | bear", "note": "均線/KD/MACD/RSI 與技術策略訊號綜合判讀" },
     "volumePrice": { "status": "bull | neutral | bear", "note": "量能比與量價結構判讀" },
     "chips": { "status": "bull | neutral | bear", "note": "三大法人近期買賣超動向" }
   },
@@ -335,7 +335,7 @@ ${portfolioLine}
   "summary": "2~3句大盤多空結論與操作核心",
   "dimensions": {
     "technical": { "status": "bull | neutral | bear", "note": "加權/櫃買/台指期均線與指標研判" },
-    "chips": { "status": "bull | neutral | bear", "note": "外資現貨＋期貨未平倉＋融資籌碼共振說明" },
+    "chips": { "status": "bull | neutral | bear", "note": "外資現貨＋期貨未平倉＋融資籌碼綜合判讀" },
     "macro": { "status": "bull | neutral | bear", "note": "美股四大指數／台積電 ADR 與期現貨價差影響" },
     "news": { "status": "bull | neutral | bear", "note": "近期台股重大新聞催化或風險" }
   },

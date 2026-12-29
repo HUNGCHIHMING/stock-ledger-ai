@@ -816,6 +816,64 @@ function buildCapitalFlowSignature(c) {
   return `${String(c.date || '')}|${String(c.type || '')}|${Math.round(Number(c.amount) || 0)}|${String(c.note || '')}`;
 }
 
+function buildDayTradeSignature(d) {
+  const idPart = String(d.code || d.name || '').trim().toUpperCase();
+  return `${String(d.date || '')}|${idPart}|${Math.round(Number(d.netPnl) || 0)}`;
+}
+
+/**
+ * 依據 ID 優先 + 多重集合（multiset）簽名次數比對，判斷匯入清單中每筆紀錄是否與既有資料重複。
+ * 不會對 incomingList 內部自行去重，確保同日同價同股數的合法多筆成交都能完整保留。
+ */
+function classifyIncomingRecords(existingList, incomingList, getSig, getId = (x) => String(x?.id || '').trim()) {
+  const existing = Array.isArray(existingList) ? existingList : [];
+  const incoming = Array.isArray(incomingList) ? incomingList : [];
+
+  const unmatchedExistingById = new Map();
+  const sigCounts = new Map();
+
+  for (const item of existing) {
+    if (!item || typeof item !== 'object') continue;
+    const sig = getSig(item);
+    sigCounts.set(sig, (sigCounts.get(sig) || 0) + 1);
+    const id = getId(item);
+    if (id && !unmatchedExistingById.has(id)) {
+      unmatchedExistingById.set(id, sig);
+    }
+  }
+
+  const isDup = new Array(incoming.length).fill(false);
+
+  // Pass 1: ID match (decrement the matched existing record's signature count)
+  for (let i = 0; i < incoming.length; i++) {
+    const item = incoming[i];
+    if (!item || typeof item !== 'object') continue;
+    const id = getId(item);
+    if (id && unmatchedExistingById.has(id)) {
+      isDup[i] = true;
+      const existingSig = unmatchedExistingById.get(id);
+      unmatchedExistingById.delete(id);
+      const rem = sigCounts.get(existingSig) || 0;
+      if (rem > 0) sigCounts.set(existingSig, rem - 1);
+    }
+  }
+
+  // Pass 2: Multiset signature match (never add incoming signatures into sigCounts)
+  for (let i = 0; i < incoming.length; i++) {
+    if (isDup[i]) continue;
+    const item = incoming[i];
+    if (!item || typeof item !== 'object') continue;
+    const sig = getSig(item);
+    const rem = sigCounts.get(sig) || 0;
+    if (rem > 0) {
+      isDup[i] = true;
+      sigCounts.set(sig, rem - 1);
+    }
+  }
+
+  return incoming.map((item, idx) => ({ item, isDuplicate: isDup[idx] }));
+}
+
 function parseOptionalPrice(val) {
   if (val === null || val === undefined || String(val).trim() === '') return null;
   const n = Number(String(val).replace(/[,$\s]/g, ''));
@@ -1094,12 +1152,11 @@ export function analyzeBackupRestoreDiff(incomingParsed) {
     else newStocks++;
   }
 
-  const curTxSigs = new Set((curData.transactions || []).map(buildTxSignature));
   const inTxs = Array.isArray(inData.transactions) ? inData.transactions : [];
   let newTx = 0;
   let duplicateTx = 0;
-  for (const t of inTxs) {
-    if (curTxSigs.has(buildTxSignature(t))) duplicateTx++;
+  for (const { isDuplicate } of classifyIncomingRecords(curData.transactions, inTxs, buildTxSignature)) {
+    if (isDuplicate) duplicateTx++;
     else newTx++;
   }
 
@@ -1203,10 +1260,9 @@ export function applyBackupRestore(incomingObj, dupMode = 'skip') {
     }
 
     const existingTxs = Array.isArray(curData.transactions) ? [...curData.transactions] : [];
-    const existingSigs = new Set(existingTxs.map(buildTxSignature));
-    for (const t of inData.transactions || []) {
-      const sig = buildTxSignature(t);
-      if (existingSigs.has(sig)) {
+    for (const { item: t, isDuplicate } of classifyIncomingRecords(curData.transactions, inData.transactions, buildTxSignature)) {
+      if (!t || typeof t !== 'object') continue;
+      if (isDuplicate) {
         if (dupMode === 'duplicate') {
           existingTxs.push({
             ...t,
@@ -1215,7 +1271,6 @@ export function applyBackupRestore(incomingObj, dupMode = 'skip') {
         }
       } else {
         existingTxs.push(t);
-        existingSigs.add(sig);
       }
     }
 
@@ -1224,52 +1279,42 @@ export function applyBackupRestore(incomingObj, dupMode = 'skip') {
     for (const sn of inData.navSnapshots || []) snapMap.set(sn.date, sn);
     const mergedSnaps = Array.from(snapMap.values()).sort((a, b) => (a.date < b.date ? -1 : 1));
 
-    const dtSigs = new Set((curData.dayTrades || []).map((d) => `${d.date}|${d.code}|${d.netPnl}`));
-    const mergedDts = [...(curData.dayTrades || [])];
-    for (const d of inData.dayTrades || []) {
-      const key = `${d.date}|${d.code}|${d.netPnl}`;
-      if (dupMode === 'duplicate' || !dtSigs.has(key)) {
+    const mergedDts = Array.isArray(curData.dayTrades) ? [...curData.dayTrades] : [];
+    for (const { item: d, isDuplicate } of classifyIncomingRecords(curData.dayTrades, inData.dayTrades, buildDayTradeSignature)) {
+      if (!d || typeof d !== 'object') continue;
+      if (isDuplicate) {
+        if (dupMode === 'duplicate') {
+          mergedDts.push({
+            ...d,
+            id: `${d.id || 'dt'}_copy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          });
+        }
+      } else {
         mergedDts.push(d);
-        dtSigs.add(key);
       }
     }
 
-    // 借款帳本去重合併（依 id 或 date|name|principal）
+    // 借款帳本去重合併（依 id 優先，再以 date|name|principal 多重集合比對）
     const curLoanCfg = curData.loanConfig && typeof curData.loanConfig === 'object' ? curData.loanConfig : { bankDisbursement: 0, loans: [] };
     const inLoanCfg = inData.loanConfig && typeof inData.loanConfig === 'object' ? inData.loanConfig : { bankDisbursement: 0, loans: [] };
     const mergedLoans = Array.isArray(curLoanCfg.loans) ? [...curLoanCfg.loans] : [];
-    const loanIds = new Set(mergedLoans.map((l) => String(l.id || '')).filter(Boolean));
-    const loanSigs = new Set(mergedLoans.map(buildLoanSignature));
-    for (const l of Array.isArray(inLoanCfg.loans) ? inLoanCfg.loans : []) {
-      if (!l || typeof l !== 'object') continue;
-      const lid = String(l.id || '');
-      const lsig = buildLoanSignature(l);
-      if ((lid && loanIds.has(lid)) || loanSigs.has(lsig)) continue;
+    for (const { item: l, isDuplicate } of classifyIncomingRecords(curLoanCfg.loans, inLoanCfg.loans, buildLoanSignature)) {
+      if (!l || typeof l !== 'object' || isDuplicate) continue;
       mergedLoans.push(l);
-      if (lid) loanIds.add(lid);
-      loanSigs.add(lsig);
     }
 
-    // 每月繳款去重合併（依 date|loanId|amount|balance）
+    // 每月繳款去重合併（依 id 優先，再以 date|loanId|amount|balance 多重集合比對）
     const mergedPayments = Array.isArray(curData.monthlyPayments) ? [...curData.monthlyPayments] : [];
-    const mpSigs = new Set(mergedPayments.map(buildMonthlyPaymentSignature));
-    for (const m of Array.isArray(inData.monthlyPayments) ? inData.monthlyPayments : []) {
-      if (!m || typeof m !== 'object') continue;
-      const sig = buildMonthlyPaymentSignature(m);
-      if (mpSigs.has(sig)) continue;
+    for (const { item: m, isDuplicate } of classifyIncomingRecords(curData.monthlyPayments, inData.monthlyPayments, buildMonthlyPaymentSignature)) {
+      if (!m || typeof m !== 'object' || isDuplicate) continue;
       mergedPayments.push(m);
-      mpSigs.add(sig);
     }
 
-    // 資金進出去重合併（依 date|type|amount|note）
+    // 資金進出去重合併（依 id 優先，再以 date|type|amount|note 多重集合比對）
     const mergedFlows = Array.isArray(curData.capitalFlows) ? [...curData.capitalFlows] : [];
-    const cfSigs = new Set(mergedFlows.map(buildCapitalFlowSignature));
-    for (const c of Array.isArray(inData.capitalFlows) ? inData.capitalFlows : []) {
-      if (!c || typeof c !== 'object') continue;
-      const sig = buildCapitalFlowSignature(c);
-      if (cfSigs.has(sig)) continue;
+    for (const { item: c, isDuplicate } of classifyIncomingRecords(curData.capitalFlows, inData.capitalFlows, buildCapitalFlowSignature)) {
+      if (!c || typeof c !== 'object' || isDuplicate) continue;
       mergedFlows.push(c);
-      cfSigs.add(sig);
     }
 
     // ETF 成分股物件合併

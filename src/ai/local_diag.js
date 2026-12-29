@@ -885,12 +885,12 @@ export function diagnoseTechnicalLocal(ctx) {
     }
   }
 
-  // 策略掃描共振（含中性拆解 'mixed' 策略與觸發日遠近權重，零耦合私有策略 ID/名稱）
+  // 策略掃描訊號（含中性拆解 'mixed' 策略與觸發日遠近權重，零耦合私有策略 ID/名稱）
   const strat = analyzeNeutralStrategies(strategyResults, baseCandles);
   if (strat.recentBuy.length > 0) {
     const d = strat.buyDelta;
     techDelta += d;
-    addFactor('技術面', '策略掃描買點共振', `${strat.recentBuy.length} 項近期觸發`, d, `命中：${strat.recentBuy.slice(0, 2).join('、')}`);
+    addFactor('技術面', '策略掃描多重買點', `${strat.recentBuy.length} 項近期觸發`, d, `命中：${strat.recentBuy.slice(0, 2).join('、')}`);
     techParts.push(`命中買點(${strat.recentBuy.length})`);
   } else if (strat.olderBuy.length > 0) {
     techDelta += 2;
@@ -1029,7 +1029,7 @@ export function diagnoseTechnicalLocal(ctx) {
       const tStreak = calcStreak(instList, 'trust');
       if (fStreak >= 3 && tStreak >= 3) {
         chipDelta += 4;
-        addFactor('籌碼面', '外資＋投信連續同買', `外資連${fStreak}買 / 投信連${tStreak}買`, 4, '土洋連續共振買超、籌碼高度安定');
+        addFactor('籌碼面', '外資＋投信連續同買', `外資連${fStreak}買 / 投信連${tStreak}買`, 4, '土洋連續同步買超、籌碼高度安定');
         chipParts.push(`土洋連買`);
       } else if (fStreak <= -3 && tStreak <= -3) {
         chipDelta -= 4;
@@ -1297,7 +1297,7 @@ export function diagnoseTechnicalLocal(ctx) {
       breakdown,
       methodology:
         Array.isArray(strategyResults) && strategyResults.length > 0
-          ? '從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉，以及中性解析後之策略共振訊號逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。'
+          ? '從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉，以及中性解析後之策略掃描訊號逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。'
           : '從基準 50 分出發，依日線月/季線位階與斜率、長期均線、均線排列、MACD 零軸動能、KD 位階鈍化、布林通道/RSI、量價 K 棒型態與 20 日箱型、三大法人 5 日佔量比/連買連賣/末日反轉逐項加減分；價位依台股標準升降檔位 (Tick Size) 與多空情境推算。',
     },
     modelTag: '本機技術快診（免 Key）',
@@ -1751,13 +1751,13 @@ export function diagnoseMarketLocal(ctx) {
       chipNotes.push(`外資期貨未平倉 ${oi >= 0 ? '+' : ''}${oi} 口${diffTxt ? '（' + diffTxt + '）' : ''}`);
     }
 
-    // 外資最新一日現貨＋期貨共振檢核
+    // 外資最新一日現貨＋期貨同步檢核
     if (instAll.length > 0 && latestOi.foreignOiDiff !== null) {
       const latestSpotF = Number(instAll[instAll.length - 1]?.foreign) || 0;
       const latestFutDiff = Number(latestOi.foreignOiDiff) || 0;
       if (latestSpotF >= 100 && latestFutDiff >= 2000) {
         chipsScore += 2;
-        addFactor('籌碼面', '外資期現貨同步共振', `現貨+${latestSpotF.toFixed(0)}億 / 期+${latestFutDiff}口`, 2, '最新一日外資現貨買超且期貨偏多共振');
+        addFactor('籌碼面', '外資期現貨同步偏多', `現貨+${latestSpotF.toFixed(0)}億 / 期+${latestFutDiff}口`, 2, '最新一日外資現貨買超且期貨同步偏多');
       } else if (latestSpotF <= -100 && latestFutDiff <= -2000) {
         chipsScore -= 2;
         addFactor('籌碼面', '外資期現貨同步調節', `現貨${latestSpotF.toFixed(0)}億 / 期${latestFutDiff}口`, -2, '最新一日外資現貨賣超且期貨加空');
@@ -1889,7 +1889,7 @@ export function diagnoseMarketLocal(ctx) {
       levels,
       actionPlan: planLines.join('\n'),
       breakdown,
-      methodology: '自適應量化評分（基準 50 分）：加權均線斜率/排列/MACD/KD 鈍化、台指期日夜盤動能、權值與櫃買背離、法人 5 日現貨佔大盤成交額比與投信連買、外資期貨未平倉 60 日 Z-score（避免常態避險空單誤判）與期現共振、融資與月線結構、美股加權（TSM 35% / 費半 30% / 那指 20% / S&P 10% / 道瓊 5%）、期現價差及頭條新聞多空極性。',
+      methodology: '自適應量化評分（基準 50 分）：加權均線斜率/排列/MACD/KD 鈍化、台指期日夜盤動能、權值與櫃買背離、法人 5 日現貨佔大盤成交額比與投信連買、外資期貨未平倉 60 日 Z-score（避免常態避險空單誤判）與期現貨同步動向、融資與月線結構、美股加權（TSM 35% / 費半 30% / 那指 20% / S&P 10% / 道瓊 5%）、期現價差及頭條新聞多空極性。',
     },
     modelTag: '本機量化快診（免 Key）',
     updatedAt: todayLocalISO(),

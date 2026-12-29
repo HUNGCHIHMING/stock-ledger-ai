@@ -292,7 +292,11 @@ export function buildDayTradeSignature(dt) {
 
 export function parseBatchTransactionsRows(input, existingStocks = [], existingTxs = []) {
   const stockMap = new Map((existingStocks || []).map((s) => [String(s.code || '').toUpperCase(), s]));
-  const seenSigs = new Set((existingTxs || []).map(buildTxSignature));
+  const existingSigCounts = new Map();
+  for (const tx of existingTxs || []) {
+    const sig = buildTxSignature(tx);
+    existingSigCounts.set(sig, (existingSigCounts.get(sig) || 0) + 1);
+  }
   const validRows = [];
   const errors = [];
   let duplicateCount = 0;
@@ -471,9 +475,12 @@ export function parseBatchTransactionsRows(input, existingStocks = [], existingT
     }
 
     const sig = buildTxSignature(txObj);
-    const isDuplicate = seenSigs.has(sig);
-    if (isDuplicate) duplicateCount++;
-    else seenSigs.add(sig);
+    const remaining = existingSigCounts.get(sig) || 0;
+    const isDuplicate = remaining > 0;
+    if (isDuplicate) {
+      duplicateCount++;
+      existingSigCounts.set(sig, remaining - 1);
+    }
 
     validRows.push({ rowNum, isDuplicate, tx: txObj });
   }
@@ -483,7 +490,11 @@ export function parseBatchTransactionsRows(input, existingStocks = [], existingT
 
 export function parseBatchDayTradeRows(input, existingStocks = [], existingDayTrades = []) {
   const stockList = existingStocks || [];
-  const seenSigs = new Set((existingDayTrades || []).map(buildDayTradeSignature));
+  const existingSigCounts = new Map();
+  for (const dt of existingDayTrades || []) {
+    const sig = buildDayTradeSignature(dt);
+    existingSigCounts.set(sig, (existingSigCounts.get(sig) || 0) + 1);
+  }
   const validRows = [];
   const errors = [];
   let duplicateCount = 0;
@@ -568,9 +579,12 @@ export function parseBatchDayTradeRows(input, existingStocks = [], existingDayTr
     };
 
     const sig = buildDayTradeSignature(dtObj);
-    const isDuplicate = seenSigs.has(sig);
-    if (isDuplicate) duplicateCount++;
-    else seenSigs.add(sig);
+    const remaining = existingSigCounts.get(sig) || 0;
+    const isDuplicate = remaining > 0;
+    if (isDuplicate) {
+      duplicateCount++;
+      existingSigCounts.set(sig, remaining - 1);
+    }
 
     validRows.push({ rowNum, isDuplicate, dayTrade: dtObj });
   }

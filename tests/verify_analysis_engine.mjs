@@ -628,10 +628,10 @@ try {
     holding: null,
   });
   assert(techMixedBuy.decision.score > techMixedSell.decision.score, 'Neutral mixed strategy must differentiate buy vs sell subConditions');
-  assert(techMixedBuy.decision.breakdown.some((b) => b.label.includes('策略掃描買點共振') && b.delta > 0));
+  assert(techMixedBuy.decision.breakdown.some((b) => b.label.includes('策略掃描多重買點') && b.delta > 0));
   assert(techMixedSell.decision.breakdown.some((b) => b.label.includes('策略掃描警戒訊號') && b.delta < 0));
-  assert(techMixedBuy.decision.methodology.includes('策略共振'), 'Methodology should mention 策略共振 when plugin strategyResults are provided');
-  assert(!techLocal.decision.methodology.includes('策略共振'), 'Public mode without strategyResults must not mention 策略共振 in methodology');
+  assert(techMixedBuy.decision.methodology.includes('策略掃描訊號'), 'Methodology should mention 策略掃描訊號 when plugin strategyResults are provided');
+  assert(!techLocal.decision.methodology.includes('策略掃描訊號'), 'Public mode without strategyResults must not mention 策略掃描訊號 in methodology');
   const checkScoreExact = (res, label) => {
     const s = res.decision.breakdown.reduce((acc, it) => acc + (Number(it.delta) || 0), 0);
     assert.strictEqual(res.decision.score, Math.max(0, Math.min(100, Math.round(50 + s))), `${label} score must equal clamp(50 + sum(delta))`);

@@ -2729,7 +2729,11 @@
   }
   function parseBatchTransactionsRows(input, existingStocks = [], existingTxs = []) {
     const stockMap = new Map((existingStocks || []).map((s) => [String(s.code || "").toUpperCase(), s]));
-    const seenSigs = new Set((existingTxs || []).map(buildTxSignature));
+    const existingSigCounts = /* @__PURE__ */ new Map();
+    for (const tx of existingTxs || []) {
+      const sig = buildTxSignature(tx);
+      existingSigCounts.set(sig, (existingSigCounts.get(sig) || 0) + 1);
+    }
     const validRows = [];
     const errors = [];
     let duplicateCount = 0;
@@ -2891,16 +2895,23 @@
         if (autoCalc.interest) txObj.interest = Math.round(autoCalc.interest * 100) / 100;
       }
       const sig = buildTxSignature(txObj);
-      const isDuplicate = seenSigs.has(sig);
-      if (isDuplicate) duplicateCount++;
-      else seenSigs.add(sig);
+      const remaining = existingSigCounts.get(sig) || 0;
+      const isDuplicate = remaining > 0;
+      if (isDuplicate) {
+        duplicateCount++;
+        existingSigCounts.set(sig, remaining - 1);
+      }
       validRows.push({ rowNum, isDuplicate, tx: txObj });
     }
     return { validRows, duplicateCount, errors };
   }
   function parseBatchDayTradeRows(input, existingStocks = [], existingDayTrades = []) {
     const stockList = existingStocks || [];
-    const seenSigs = new Set((existingDayTrades || []).map(buildDayTradeSignature));
+    const existingSigCounts = /* @__PURE__ */ new Map();
+    for (const dt of existingDayTrades || []) {
+      const sig = buildDayTradeSignature(dt);
+      existingSigCounts.set(sig, (existingSigCounts.get(sig) || 0) + 1);
+    }
     const validRows = [];
     const errors = [];
     let duplicateCount = 0;
@@ -2975,9 +2986,12 @@
         note: noteRaw || (linked ? "已含於個股買賣明細" : "獨立當沖損益")
       };
       const sig = buildDayTradeSignature(dtObj);
-      const isDuplicate = seenSigs.has(sig);
-      if (isDuplicate) duplicateCount++;
-      else seenSigs.add(sig);
+      const remaining = existingSigCounts.get(sig) || 0;
+      const isDuplicate = remaining > 0;
+      if (isDuplicate) {
+        duplicateCount++;
+        existingSigCounts.set(sig, remaining - 1);
+      }
       validRows.push({ rowNum, isDuplicate, dayTrade: dtObj });
     }
     return { validRows, duplicateCount, errors };
@@ -3904,8 +3918,8 @@
   }
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.2";
-  var APP_VERSION_NUM = "1.0.2";
+  var APP_VERSION = "v1.0.3";
+  var APP_VERSION_NUM = "1.0.3";
   var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";

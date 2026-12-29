@@ -373,6 +373,43 @@ assert.strictEqual(txCsvDup.duplicateCount, 500, 'Re-parsing tx example CSV agai
 const dtCsvDup = parseBatchDayTradeRows(readExampleInput('example/day_trading_example.csv'), [], refDtRows);
 assert.strictEqual(dtCsvDup.duplicateCount, 500, 'Re-parsing dt example CSV against XLSX must flag all 500 as duplicates');
 
+// Same-day identical transactions / dayTrades must NOT self-deduplicate within a single batch
+{
+  const sameDayTxInput = parseTabularText([
+    '交易日期,股票代號,股名,類別,市場別,交易類型,成交價格,股數,手續費折數,最低手續費',
+    '2026-08-01,2330,台積電,個股,TWSE,賣出,1000,1000,0.2,20',
+    '2026-08-01,2330,台積電,個股,TWSE,賣出,1000,1000,0.2,20',
+  ].join('\n'));
+  const tx0 = parseBatchTransactionsRows(sameDayTxInput, [], []);
+  assert.strictEqual(tx0.validRows.length, 2);
+  assert.strictEqual(tx0.duplicateCount, 0, 'Two identical same-day txs in fresh batch must not self-dedup');
+
+  const tx1 = parseBatchTransactionsRows(sameDayTxInput, [], [tx0.validRows[0].tx]);
+  assert.strictEqual(tx1.validRows.length, 2);
+  assert.strictEqual(tx1.duplicateCount, 1, 'One existing copy should flag exactly 1 of 2 identical incoming txs');
+
+  const tx2 = parseBatchTransactionsRows(sameDayTxInput, [], [tx0.validRows[0].tx, tx0.validRows[1].tx]);
+  assert.strictEqual(tx2.validRows.length, 2);
+  assert.strictEqual(tx2.duplicateCount, 2, 'Two existing copies should flag both identical incoming txs');
+
+  const sameDayDtInput = parseTabularText([
+    '交易日期,股票代號,股名,當沖淨損益,已含於個股明細,備註',
+    '2026-08-01,2330,台積電,3500,否,分筆當沖',
+    '2026-08-01,2330,台積電,3500,否,分筆當沖',
+  ].join('\n'));
+  const dt0 = parseBatchDayTradeRows(sameDayDtInput, [], []);
+  assert.strictEqual(dt0.validRows.length, 2);
+  assert.strictEqual(dt0.duplicateCount, 0, 'Two identical same-day dayTrades in fresh batch must not self-dedup');
+
+  const dt1 = parseBatchDayTradeRows(sameDayDtInput, [], [dt0.validRows[0].dayTrade]);
+  assert.strictEqual(dt1.validRows.length, 2);
+  assert.strictEqual(dt1.duplicateCount, 1, 'One existing copy should flag exactly 1 of 2 identical incoming dayTrades');
+
+  const dt2 = parseBatchDayTradeRows(sameDayDtInput, [], [dt0.validRows[0].dayTrade, dt0.validRows[1].dayTrade]);
+  assert.strictEqual(dt2.validRows.length, 2);
+  assert.strictEqual(dt2.duplicateCount, 2, 'Two existing copies should flag both identical incoming dayTrades');
+}
+
 // Coverage: all 9 tx types + 10-year span (2017..2026)
 const seenTxTypes = new Set(refTxRows.map((t) => t.type));
 for (const reqType of ['買進', '賣出', '融資買進', '融資賣出', '現金償還', '融券賣出', '融券買進', '配息', '配股']) {
@@ -1220,6 +1257,85 @@ try {
     assert.strictEqual(afterNotes['2317'].thesis, 'AI伺服器');
     const afterWatch = JSON.parse(memVault.get(WATCHLIST_KEY));
     assert(afterWatch.includes('2382') && afterWatch.includes('2330'));
+
+    // 22g. 空金庫還原含同日同價同股數的合法多筆成交 / 當沖 / 資金進出不可自我去重
+    const sameTx1 = { id: 'tx-same-1', date: '2026-08-10', code: '2330', type: '賣出', price: 1000, shares: 1000, netCashflow: 996716 };
+    const sameTx2 = { id: 'tx-same-2', date: '2026-08-10', code: '2330', type: '賣出', price: 1000, shares: 1000, netCashflow: 996716 };
+    const sameDt1 = { id: 'dt-same-1', date: '2026-08-10', code: '2330', name: '台積電', netPnl: 2500 };
+    const sameDt2 = { id: 'dt-same-2', date: '2026-08-10', code: '2330', name: '台積電', netPnl: 2500 };
+    const sameCf1 = { id: 'cf-same-1', date: '2026-08-10', type: '入金', amount: 50000, note: '定期投入' };
+    const sameCf2 = { id: 'cf-same-2', date: '2026-08-10', type: '入金', amount: 50000, note: '定期投入' };
+    const sameDayBackup = {
+      format: 'twstock_full_v2',
+      data: {
+        stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000 }],
+        transactions: [sameTx1, sameTx2],
+        dayTrades: [sameDt1, sameDt2],
+        capitalFlows: [sameCf1, sameCf2],
+        monthlyPayments: [],
+        navSnapshots: [],
+        loanConfig: { bankDisbursement: 0, loans: [] },
+      },
+    };
+
+    memVault.set(PORTFOLIO_KEY, JSON.stringify({
+      version: 'v1.0.2',
+      data: {
+        stocks: [],
+        transactions: [],
+        dayTrades: [],
+        capitalFlows: [],
+        monthlyPayments: [],
+        navSnapshots: [],
+        loanConfig: { bankDisbursement: 0, loans: [] },
+      },
+    }));
+
+    const diff22g = analyzeBackupRestoreDiff(sameDayBackup);
+    assert.strictEqual(diff22g.diff.newTx, 2, '22g: empty vault must treat both identical same-day txs as new');
+    assert.strictEqual(diff22g.diff.duplicateTx, 0, '22g: empty vault must have 0 duplicate txs');
+    applyBackupRestore(sameDayBackup, 'skip');
+    const after22g = JSON.parse(memVault.get(PORTFOLIO_KEY));
+    assert.strictEqual(after22g.data.transactions.length, 2, '22g: both identical same-day txs must be restored');
+    assert.strictEqual(after22g.data.dayTrades.length, 2, '22g: both identical same-day dayTrades must be restored');
+    assert.strictEqual(after22g.data.capitalFlows.length, 2, '22g: both identical same-day capitalFlows must be restored');
+
+    // 22h. 部分遺失帳務自我修復（刻意反轉順序 [tx-same-2, tx-same-1]）
+    memVault.set(PORTFOLIO_KEY, JSON.stringify({
+      version: 'v1.0.2',
+      data: {
+        stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000 }],
+        transactions: [sameTx1],
+        dayTrades: [],
+        capitalFlows: [],
+        monthlyPayments: [],
+        navSnapshots: [],
+        loanConfig: { bankDisbursement: 0, loans: [] },
+      },
+    }));
+    const reversedIncoming = {
+      format: 'twstock_full_v2',
+      data: {
+        ...sameDayBackup.data,
+        transactions: [sameTx2, sameTx1],
+      },
+    };
+    const diff22h = analyzeBackupRestoreDiff(reversedIncoming);
+    assert.strictEqual(diff22h.diff.newTx, 1, '22h: partial ledger must detect exactly 1 missing identical tx');
+    assert.strictEqual(diff22h.diff.duplicateTx, 1, '22h: partial ledger must detect exactly 1 existing tx');
+    applyBackupRestore(reversedIncoming, 'skip');
+    const after22h = JSON.parse(memVault.get(PORTFOLIO_KEY));
+    assert.strictEqual(after22h.data.transactions.length, 2, '22h: merged ledger must have 2 txs');
+    const ids22h = new Set(after22h.data.transactions.map((t) => t.id));
+    assert(ids22h.has('tx-same-1') && ids22h.has('tx-same-2'), '22h: ID-first matching must preserve distinct IDs without duplicating tx-same-1');
+
+    // 22i. 冪等重匯（兩筆皆已存在）
+    const diff22i = analyzeBackupRestoreDiff(sameDayBackup);
+    assert.strictEqual(diff22i.diff.newTx, 0, '22i: re-import must have 0 new txs');
+    assert.strictEqual(diff22i.diff.duplicateTx, 2, '22i: re-import must flag both existing txs as duplicates');
+    applyBackupRestore(sameDayBackup, 'skip');
+    const after22i = JSON.parse(memVault.get(PORTFOLIO_KEY));
+    assert.strictEqual(after22i.data.transactions.length, 2, '22i: re-import must remain idempotent');
   } finally {
     globalThis.TWStockVault = prevVault;
     globalThis.XLSX = prevXlsx;
