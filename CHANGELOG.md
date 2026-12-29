@@ -2,6 +2,24 @@
 
 本專案遵循 [Semantic Versioning](https://semver.org/) 語意化版本規範。
 
+## [1.0.1] - 2026-12-29
+
+### 帳務與計算修正
+- **融資利息與成本法完全解耦 (`src/portfolio/engine.js`、`tables.js`)**：拆離成本批次與融資計息批次，融資應計利息統一依實際動用本金、持有天數（÷365）與利率按先進先出（FIFO）批次計算，切換 AVG／FIFO 成本法不再影響總資產淨值與總損益；表單試算改以 `estimateMarginRepayFifo` 對齊並標註口徑。
+- **部分現金償還與歷史融資計息修正 (`src/portfolio/engine.js`、`nav_backfill.js`)**：區分「僅降本金（`shares=0`）」與「指定股數／全額清償轉現股」，避免部分還款時誤將未清償負債歸零；歷史淨值回放與每日回補同步計入當日融資應計利息，消除歷史曲線與今日即時淨值斷層。
+- **對齊台股實務稅費口徑 (`src/portfolio/engine.js`、`tables.js`、`batch_import.js`)**：手續費、證交稅與融券借券費統一改採角以下無條件捨去（`Math.floor`）至整數元；修正 ETF 勾選當沖時稅率誤套用 0.15%（維持固定 0.1%）；未實現預估賣出稅費改動態沿用該股最後一筆交易折數與低消（預設回退 `0.18` 折／`20` 元），並修正表單最低手續費填 `0` 被強制改回 `20` 的問題。
+- **帳務與指標邊界修補 (`src/portfolio/engine.js`、`charts.js`、`indicators.js`、`finmind.js`)**：
+  - 未列於庫存清單之獨立當沖標的（`linkedToLedger: false`）完整計入總覽已實現損益、現金餘額、總淨值與 XIRR。
+  - `calcAnnualStats` 期初僅納入首年以前撥款並扣除當年度新增借款撥款，避免後續年份新借款回溯污染早年績效。
+  - 歷史補錄或批次匯入融資賣出／融券買進留空還款額或保證金時自動導正有效現金流與已實現損益。
+  - 儀表板日／週淨值差異卡片漲跌幅改以扣除資金進出之純變動計算，不再把增資計入報酬率。
+  - 修正 `calcRSI` 全平盤誤判 `100`（改中立 `50`）與 `parseMonthlyRevenues` 缺月跨月誤算 MoM（改 `null`）。
+
+### 工程品質與文件強化
+- **GitHub Actions CI 回歸守門 (`.github/workflows/ci.yml`)**：於 `push` 與 `pull_request` 自動執行可重現建置（`node build.mjs`）與全套測試（`npm test` 含隱私稽核、金庫、引擎與無頭 Chrome E2E），維持零金鑰、唯讀權限。
+- **隱私稽核涵蓋擴充 (`tests/audit_privacy.mjs`)**：納入未暫存之新增公開檔案掃描，並對 `.yml` / `.yaml` 強制檢查 LF 換行符。
+- **信任邊界與已知限制文件 (`guide.html`、`README.md`)**：增補精簡對照表，明確標示帳務試算口徑（融資 FIFO 計息、除權息／減資／分割核對）、備份與資安責任（主密碼、救援金鑰、`.vault.enc` 及瀏覽器差異）與 AI 輔助定位。
+
 ## [1.0.0] - 2026-12-28
 
 ### 新增功能里程碑

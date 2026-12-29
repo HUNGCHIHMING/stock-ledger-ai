@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url';
 
 import {
   calcTradeFees,
+  estimateMarginRepayFifo,
+  MARGIN_INTEREST_LOT_POLICY,
   calcStockMetrics,
   calcPortfolioSummary,
   calcDrawdownSeries,
@@ -203,11 +205,21 @@ const direct2317 = calcStockMetrics(
 );
 assert.strictEqual(direct2317.shares, 0, '2317 should be fully closed after selling 1100 shares');
 
-// 4. 手續費與證交稅計算
+// 4. 手續費與證交稅計算（對齊台股實務：角以下無條件捨去至整數元）
 const fBuy = calcTradeFees({ type: '買進', price: 100, shares: 1000, discount: 0.18, minFee: 20, category: '個股' });
 assert(Math.abs(fBuy.feeBefore - 142.5) < 1e-6);
-assert(Math.abs(fBuy.fee - 25.65) < 1e-6);
-assert(Math.abs(fBuy.netCashflow - (-100025.65)) < 1e-6);
+assert.strictEqual(fBuy.fee, 25, 'TW broker fee 25.65 must floor to integer 25');
+assert.strictEqual(fBuy.netCashflow, -100025, 'Buy netCashflow must use floored integer fee');
+
+const fBuyOddLot = calcTradeFees({ type: '買進', price: 100, shares: 10, discount: 0.18, minFee: 1, category: '個股' });
+assert.strictEqual(fBuyOddLot.fee, 1, 'Odd-lot fee must respect minFee=1');
+
+const fBuyZeroMin = calcTradeFees({ type: '買進', price: 100, shares: 10, discount: 0.18, minFee: 0, category: '個股' });
+assert.strictEqual(fBuyZeroMin.fee, 0, 'minFee=0 must allow 0 floored fee without falling back to 20');
+
+const fSellFracTax = calcTradeFees({ type: '賣出', price: 103.5, shares: 1000, discount: 0.28, minFee: 20, category: '個股' });
+assert.strictEqual(fSellFracTax.fee, 41, '103500 * 0.001425 * 0.28 = 41.2965 must floor to 41');
+assert.strictEqual(fSellFracTax.tax, 310, '103500 * 0.003 = 310.5 must floor to 310');
 
 const fSellEtf = calcTradeFees({ type: '賣出', price: 10, shares: 1000, discount: 0.18, minFee: 20, category: 'ETF' });
 assert(Math.abs(fSellEtf.fee - 20) < 1e-6, 'Must enforce 20 TWD minimum fee');
@@ -218,6 +230,9 @@ assert(Math.abs(fSellStock.tax - 300) < 1e-6, 'Stock sell tax must be 0.3%');
 
 const fSellDt = calcTradeFees({ type: '賣出', price: 100, shares: 1000, discount: 0.18, minFee: 20, category: '個股', isDayTrade: true });
 assert(Math.abs(fSellDt.tax - 150) < 1e-6, 'Day-trade sell tax must be 0.15%');
+
+const fSellEtfDt = calcTradeFees({ type: '賣出', price: 100, shares: 1000, discount: 0.18, minFee: 20, category: 'ETF', isDayTrade: true });
+assert.strictEqual(fSellEtfDt.tax, 100, 'ETF day-trade sell tax must remain 0.1%, NOT 0.15%');
 
 const fDiv = calcTradeFees({ type: '配息', dividend: 5000, incomeTax: 100, wireFee: 10 });
 assert.strictEqual(fDiv.netCashflow, 4890, 'Dividend netCashflow must deduct tax and wire fee');
@@ -381,10 +396,14 @@ for (const ld of linkedDts) {
   const buy = pair.find((t) => t.type === '買進');
   const sell = pair.find((t) => t.type === '賣出');
   assert(buy && sell, `Linked day trade ${ld.date} ${ld.code} missing buy/sell pair`);
-  assert.strictEqual(
-    Math.round(buy.netCashflow + sell.netCashflow),
-    Math.round(ld.netPnl),
-    `Linked day trade PnL mismatch for ${ld.date} ${ld.code}`
+  const pairPnl = Math.round(buy.netCashflow + sell.netCashflow);
+  const dtPnl = Math.round(ld.netPnl);
+  const isEtfPair = sell.category === 'ETF' || String(sell.code || '').startsWith('00');
+  const legacyEtfTaxDiff = isEtfPair ? Math.round(sell.price * sell.shares * 0.0005) : 0;
+  const floorSavingsDelta = pairPnl - dtPnl - legacyEtfTaxDiff;
+  assert(
+    floorSavingsDelta >= -1 && floorSavingsDelta <= 3,
+    `Linked day trade PnL out of tolerance for ${ld.date} ${ld.code}: got ${pairPnl} vs example ${dtPnl} (etfTaxDiff=${legacyEtfTaxDiff})`
   );
 }
 
@@ -1361,6 +1380,304 @@ try {
   assert.strictEqual(resFail.failed, true);
   assert(toasts.some((t) => t.type === 'warn' && t.msg.includes('即時行情更新失敗')), `Expected warnOnFail toast, got: ${JSON.stringify(toasts)}`);
   assert(saveCalls >= 1 && renderCalls >= 1);
+}
+
+// 24. 融資利息與 AVG / FIFO 成本法解耦、部分償還／賣出沖銷與跨年度計息驗證
+{
+  // (a) 多筆不同日期、不同買價、不同利率融資買進 + 部分賣出沖銷：AVG 與 FIFO 利息、總損益、總淨值必完全一致
+  const buy1 = calcTradeFees({ type: '融資買進', price: 100, shares: 1000, category: '個股', market: 'TWSE' });
+  const buy2 = calcTradeFees({ type: '融資買進', price: 150, shares: 1000, category: '個股', market: 'TWSE' });
+  const sellPart = calcTradeFees({ type: '融資賣出', price: 160, shares: 1000, marginLoan: 60000, interest: 1060, category: '個股' });
+  const decoupledData = {
+    loanConfig: { bankDisbursement: 0, loans: [] },
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'cf-m1', date: '2025-10-01', type: '入金', amount: 500000 }],
+    stocks: [{ code: '2308', name: '台達電', category: '個股', market: 'TWSE', currentPrice: 170 }],
+    transactions: [
+      { id: 'mb-1', code: '2308', date: '2025-10-15', type: '融資買進', price: 100, shares: 1000, fee: buy1.fee, marginLoan: 60000, marginRate: 6.45, netCashflow: buy1.netCashflow },
+      { id: 'mb-2', code: '2308', date: '2026-01-20', type: '融資買進', price: 150, shares: 1000, fee: buy2.fee, marginLoan: 90000, marginRate: 6.2, netCashflow: buy2.netCashflow },
+      { id: 'ms-1', code: '2308', date: '2026-02-10', type: '融資賣出', price: 160, shares: 1000, fee: sellPart.fee, tax: sellPart.tax, marginLoan: 60000, interest: 1060, netCashflow: sellPart.netCashflow },
+    ],
+    dayTrades: [],
+    navSnapshots: [],
+  };
+  const dAvg = calcPortfolioSummary(decoupledData, 'avg', '2026-06-20');
+  const dFifo = calcPortfolioSummary(decoupledData, 'fifo', '2026-06-20');
+  const sAvg = dAvg.stockMetrics[0];
+  const sFifo = dFifo.stockMetrics[0];
+
+  // 2026-01-20 -> 2026-06-20 = 151 天，僅剩第二批 90,000 @ 6.2%
+  const expectedInt = Math.round(90000 * (6.2 / 100) * (151 / 365));
+  assert.strictEqual(dAvg.marginInterestPolicy, MARGIN_INTEREST_LOT_POLICY);
+  assert.strictEqual(sAvg.marginInterestPolicy, 'fifo');
+  assert.strictEqual(sAvg.marginAccruedInterest, expectedInt, `Expected FIFO-lot interest ${expectedInt}, got ${sAvg.marginAccruedInterest}`);
+  assert.strictEqual(sAvg.marginAccruedInterest, sFifo.marginAccruedInterest, 'Margin accrued interest MUST be identical in AVG and FIFO modes');
+  assert.strictEqual(dAvg.totalMarginAccruedInterest, dFifo.totalMarginAccruedInterest);
+  assert(Math.abs(dAvg.totalNav - dFifo.totalNav) < 0.01, 'Total NAV MUST NOT change when toggling AVG/FIFO');
+  assert(Math.abs(dAvg.totalCombinedPnl - dFifo.totalCombinedPnl) < 0.01, 'Total combined PnL MUST NOT change when toggling AVG/FIFO');
+  assert(Math.abs(dAvg.netProfitAfterLoan - dAvg.totalCombinedPnl) < 0.01, 'Zero-bank-loan identity must hold for AVG');
+  assert(Math.abs(dFifo.netProfitAfterLoan - dFifo.totalCombinedPnl) < 0.01, 'Zero-bank-loan identity must hold for FIFO');
+  assert(Math.abs(sAvg.avgCost - sFifo.avgCost) > 10, 'AVG and FIFO cost basis should still differ for cost accounting');
+
+  // estimateMarginRepayFifo 輔助試算與批次一致
+  const estRepay = estimateMarginRepayFifo(sAvg.marginLots, 500, '2026-06-20');
+  assert.strictEqual(estRepay.repaidLoan, 45000);
+  assert.strictEqual(estRepay.estimatedInterest, Math.round(45000 * (6.2 / 100) * (151 / 365)));
+  assert.strictEqual(estRepay.lotPolicy, 'fifo');
+
+  // (b) 部分現金償還（情境 1：shares=0 僅降本金補維持率；情境 2：指定股數轉現股）
+  const partialPrincipalOnlyData = {
+    loanConfig: { bankDisbursement: 0, loans: [] },
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'cf-p1', date: '2026-01-01', type: '入金', amount: 500000 }],
+    stocks: [{ code: '0050', name: '元大台灣50', category: 'ETF', market: 'TWSE', currentPrice: 240 }],
+    transactions: [
+      { id: 'pp-1', code: '0050', date: '2026-05-07', type: '融資買進', price: 262.5, shares: 1000, fee: 67.33, marginLoan: 157000, marginRate: 6.45, netCashflow: -105567.33 },
+      { id: 'pp-2', code: '0050', date: '2026-08-18', type: '現金償還', price: 0, shares: 0, fee: 0, marginLoan: 79000, interest: 335, netCashflow: -79335 },
+    ],
+    dayTrades: [],
+    navSnapshots: [],
+  };
+  const ppAvg = calcPortfolioSummary(partialPrincipalOnlyData, 'avg', '2026-09-01');
+  const ppFifo = calcPortfolioSummary(partialPrincipalOnlyData, 'fifo', '2026-09-01');
+  const ppSt = ppAvg.stockMetrics[0];
+  assert.strictEqual(ppSt.spotShares, 0, 'Principal-only partial repayment (shares=0) must NOT convert unpaid margin shares to spot');
+  assert.strictEqual(ppSt.marginShares, 1000);
+  assert.strictEqual(ppSt.marginLoanBalance, 78000, 'Remaining margin loan must equal 157,000 - 79,000 = 78,000');
+  assert.strictEqual(ppSt.realizedTradePnl, -335, 'Paid interest must be recorded in realizedTradePnl');
+  // 2026-05-07 -> 2026-09-01 = 117 天，剩餘本金 78,000
+  assert.strictEqual(ppSt.marginAccruedInterest, Math.round(78000 * (6.45 / 100) * (117 / 365)));
+  assert.strictEqual(ppSt.marginAccruedInterest, ppFifo.stockMetrics[0].marginAccruedInterest);
+  assert(Math.abs(ppAvg.netProfitAfterLoan - ppAvg.totalCombinedPnl) < 0.01, 'Principal-only partial repayment accounting identity must hold');
+
+  // 指定股數部分現金償還轉現股（兩批各 1000 股，現償 1000 股還 60,000）
+  const partialMoveData = {
+    loanConfig: { bankDisbursement: 0, loans: [] },
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'cf-p2', date: '2025-10-01', type: '入金', amount: 500000 }],
+    stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 170 }],
+    transactions: [
+      { id: 'pm-1', code: '2330', date: '2025-10-15', type: '融資買進', price: 100, shares: 1000, fee: buy1.fee, marginLoan: 60000, marginRate: 6.45, netCashflow: buy1.netCashflow },
+      { id: 'pm-2', code: '2330', date: '2026-01-20', type: '融資買進', price: 150, shares: 1000, fee: buy2.fee, marginLoan: 90000, marginRate: 6.2, netCashflow: buy2.netCashflow },
+      { id: 'pm-3', code: '2330', date: '2026-02-10', type: '現金償還', price: 0, shares: 1000, fee: 0, marginLoan: 60000, interest: 1060, netCashflow: -61060 },
+    ],
+    dayTrades: [],
+    navSnapshots: [],
+  };
+  const pmAvg = calcPortfolioSummary(partialMoveData, 'avg', '2026-06-20');
+  const pmFifo = calcPortfolioSummary(partialMoveData, 'fifo', '2026-06-20');
+  assert.strictEqual(pmAvg.stockMetrics[0].spotShares, 1000);
+  assert.strictEqual(pmAvg.stockMetrics[0].marginShares, 1000);
+  assert.strictEqual(pmAvg.stockMetrics[0].marginLoanBalance, 90000);
+  assert.strictEqual(pmAvg.stockMetrics[0].marginAccruedInterest, expectedInt);
+  assert.strictEqual(pmAvg.stockMetrics[0].marginAccruedInterest, pmFifo.stockMetrics[0].marginAccruedInterest);
+  assert(Math.abs(pmAvg.totalCombinedPnl - pmFifo.totalCombinedPnl) < 0.01);
+  assert(Math.abs(pmAvg.netProfitAfterLoan - pmAvg.totalCombinedPnl) < 0.01);
+
+  // (c) 跨年度（含 2024 閏年 2/29 與跨多年度）融資計息驗證
+  const crossYearData = {
+    loanConfig: { bankDisbursement: 0, loans: [] },
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'cf-cy', date: '2023-10-01', type: '入金', amount: 500000 }],
+    stocks: [{ code: '2454', name: '聯發科', category: '個股', market: 'TWSE', currentPrice: 200 }],
+    transactions: [
+      { id: 'cy-1', code: '2454', date: '2023-11-01', type: '融資買進', price: 100, shares: 1000, fee: buy1.fee, marginLoan: 100000, marginRate: 6.45, netCashflow: -40025.65 },
+    ],
+    dayTrades: [],
+    navSnapshots: [],
+  };
+  // 2023-11-01 -> 2024-03-01（跨 2024 閏年 2/29）：30(Nov) + 31(Dec) + 31(Jan) + 29(Feb) = 121 天
+  const cyLeapAvg = calcPortfolioSummary(crossYearData, 'avg', '2024-03-01');
+  const cyLeapFifo = calcPortfolioSummary(crossYearData, 'fifo', '2024-03-01');
+  const expLeapInt = Math.round(100000 * (6.45 / 100) * (121 / 365));
+  assert.strictEqual(cyLeapAvg.stockMetrics[0].marginAccruedInterest, expLeapInt);
+  assert.strictEqual(cyLeapAvg.stockMetrics[0].marginAccruedInterest, cyLeapFifo.stockMetrics[0].marginAccruedInterest);
+
+  // 2023-11-01 -> 2025-11-01（跨兩年含閏年 = 366 + 365 = 731 天）
+  const cyTwoYrAvg = calcPortfolioSummary(crossYearData, 'avg', '2025-11-01');
+  const cyTwoYrFifo = calcPortfolioSummary(crossYearData, 'fifo', '2025-11-01');
+  const expTwoYrInt = Math.round(100000 * (6.45 / 100) * (731 / 365));
+  assert.strictEqual(cyTwoYrAvg.stockMetrics[0].marginAccruedInterest, expTwoYrInt);
+  assert.strictEqual(cyTwoYrAvg.stockMetrics[0].marginAccruedInterest, cyTwoYrFifo.stockMetrics[0].marginAccruedInterest);
+
+  // (d) 10 年 500 筆真實範例檔回歸對帳：AVG vs FIFO 融資利息、總淨值與總損益必完全一致且零借款恆等式成立
+  const exStockMap = new Map();
+  for (const tx of refTxRows) {
+    if (!exStockMap.has(tx.code)) {
+      exStockMap.set(tx.code, { code: tx.code, name: tx.name, category: tx.category, market: tx.market, currentPrice: tx.price || 100 });
+    } else if (tx.price > 0) {
+      exStockMap.get(tx.code).currentPrice = tx.price;
+    }
+  }
+  const exPortfolio = {
+    stocks: Array.from(exStockMap.values()),
+    transactions: refTxRows.map((t, i) => ({ id: `ex-tx-${i}`, ...t })),
+    dayTrades: refDtRows.map((d, i) => ({ id: `ex-dt-${i}`, ...d })),
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'ex-cf-1', date: '2017-01-01', type: '入金', amount: 5000000 }],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const exAvg = calcPortfolioSummary(exPortfolio, 'avg', '2026-12-29');
+  const exFifo = calcPortfolioSummary(exPortfolio, 'fifo', '2026-12-29');
+  assert.strictEqual(exAvg.totalMarginAccruedInterest, exFifo.totalMarginAccruedInterest, '10-year example margin interest must match between AVG and FIFO');
+  assert(Math.abs(exAvg.totalNav - exFifo.totalNav) < 0.01, '10-year example totalNav must match between AVG and FIFO');
+  assert(Math.abs(exAvg.totalCombinedPnl - exFifo.totalCombinedPnl) < 0.01, '10-year example totalCombinedPnl must match between AVG and FIFO');
+  assert(Math.abs(exAvg.netProfitAfterLoan - exAvg.totalCombinedPnl) < 0.01, '10-year example AVG accounting identity must close cleanly');
+  assert(Math.abs(exFifo.netProfitAfterLoan - exFifo.totalCombinedPnl) < 0.01, '10-year example FIFO accounting identity must close cleanly');
+}
+
+// 25. 剩餘帳務邊界回歸驗證：獨立當沖孤兒標的、後續年份新增借款年度統計、信用未填還款額、增資日漲跌幅
+{
+  // (a) 不在 data.stocks 的獨立當沖（linkedToLedger: false）必須計入現金、已實現損益與淨值
+  const orphanDtData = {
+    stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000 }],
+    transactions: [
+      { id: 'od-1', code: '2330', name: '台積電', date: '2026-01-05', type: '買進', price: 1000, shares: 1000, netCashflow: -1000256.5 },
+    ],
+    dayTrades: [
+      { id: 'od-dt1', date: '2026-01-10', code: '2603', name: '長榮', netPnl: 50000, linkedToLedger: false },
+      { id: 'od-dt2', date: '2026-01-12', code: '', name: '未列名標的', netPnl: -8000, linkedToLedger: false },
+      { id: 'od-dt3', date: '2026-01-13', code: '2609', name: '陽明', netPnl: 3000, linkedToLedger: true },
+    ],
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'od-c1', date: '2026-01-01', type: '入金', amount: 1100000 }],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const sOd = calcPortfolioSummary(orphanDtData, 'avg', '2026-01-15');
+  assert.strictEqual(sOd.totalDayTradePnl, 45000);
+  assert.strictEqual(sOd.totalUnlinkedDayTradePnl, 42000, 'Orphan unlinked day trades must be counted');
+  assert.strictEqual(sOd.totalLinkedDayTradePnl, 3000);
+  assert.strictEqual(sOd.totalRealizedPnl, 42000);
+  assert(Math.abs(sOd.cashBalance - (1100000 - 1000256.5 + 42000)) < 0.01, 'Cash balance must include orphan unlinked day trades');
+  assert(Math.abs(sOd.netProfitAfterLoan - sOd.totalCombinedPnl) < 0.01, 'Accounting identity must hold with orphan day trades');
+
+  // (b) 後續年份才新增借款：不得回溯污染前一年期初本金，新增借款年度亦須自 annualNavDiff 扣除
+  const laterLoanData = {
+    stocks: [],
+    transactions: [],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'll-c1', date: '2024-01-02', type: '入金', amount: 1000000 }],
+    navSnapshots: [
+      { date: '2024-12-31', totalNav: 1200000, loanBalance: 0, netProfit: 200000, source: 'manual' },
+      { date: '2025-12-31', totalNav: 2200000, loanBalance: 1000000, netProfit: 200000, source: 'manual' },
+    ],
+    loanConfig: {
+      bankDisbursement: 1000000,
+      loans: [{ id: 'll-1', date: '2025-03-01', name: '信貸', principal: 1000000, netCashIn: 1000000, settledLoanId: null }],
+    },
+  };
+  const sLater = calcPortfolioSummary(laterLoanData, 'avg', '2026-06-01');
+  const annLater = calcAnnualStats(laterLoanData, sLater);
+  assert.strictEqual(annLater[0].year, '2024');
+  assert.strictEqual(annLater[0].annualNavDiff, 200000, '2024 annualNavDiff must NOT deduct 2025 future loan');
+  assert(Math.abs(annLater[0].annualReturnPct - 0.2) < 1e-6, '2024 annualReturnPct must be +20%');
+  assert.strictEqual(annLater[1].year, '2025');
+  assert.strictEqual(annLater[1].annualLoanIn, 1000000);
+  assert.strictEqual(annLater[1].annualNavDiff, 0, '2025 newly disbursed loan must NOT be counted as investment gain');
+  assert.strictEqual(annLater[1].annualReturnPct, 0);
+
+  // (c) 融資賣出未填 marginLoan / 融券買進未填 shortMargin+shortCollateral：自動導正現金流與已實現損益
+  const rawSellNoLoan = calcTradeFees({ type: '融資賣出', price: 100, shares: 1000, category: '個股' });
+  const missingLoanData = {
+    stocks: [{ code: '2317', name: '鴻海', category: '個股', market: 'TWSE', currentPrice: 100 }],
+    transactions: [
+      { id: 'ml-1', code: '2317', date: '2026-01-02', type: '融資買進', price: 100, shares: 1000, fee: 25.65, marginLoan: 60000, netCashflow: -40025.65 },
+      { id: 'ml-2', code: '2317', date: '2026-02-02', type: '融資賣出', price: 100, shares: 1000, fee: rawSellNoLoan.fee, tax: rawSellNoLoan.tax, marginLoan: 0, netCashflow: rawSellNoLoan.netCashflow },
+    ],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'ml-c1', date: '2026-01-01', type: '入金', amount: 100000 }],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const sMl = calcPortfolioSummary(missingLoanData, 'avg', '2026-02-10');
+  const expectedLoss = -(25.65 + rawSellNoLoan.fee + rawSellNoLoan.tax);
+  assert(Math.abs(sMl.totalRealizedPnl - expectedLoss) < 0.05, `Expected loss ${expectedLoss}, got ${sMl.totalRealizedPnl}`);
+  assert(Math.abs((sMl.cashBalance - 100000) - sMl.totalRealizedPnl) < 0.05, 'Cash closure must hold when margin sell omits marginLoan');
+
+  const rawShortOpen = calcTradeFees({ type: '融券賣出', price: 100, shares: 1000, category: '個股' });
+  const rawCoverEmpty = calcTradeFees({ type: '融券買進', price: 100, shares: 1000, category: '個股' });
+  const missingShortData = {
+    stocks: [{ code: '2317', name: '鴻海', category: '個股', market: 'TWSE', currentPrice: 100 }],
+    transactions: [
+      { id: 'ms-1', code: '2317', date: '2026-01-02', type: '融券賣出', price: 100, shares: 1000, fee: rawShortOpen.fee, tax: rawShortOpen.tax, borrowFee: rawShortOpen.borrowFee, shortMargin: rawShortOpen.shortMargin, shortCollateral: rawShortOpen.shortCollateral, netCashflow: rawShortOpen.netCashflow },
+      { id: 'ms-2', code: '2317', date: '2026-02-02', type: '融券買進', price: 100, shares: 1000, fee: rawCoverEmpty.fee, shortMargin: 0, shortCollateral: 0, netCashflow: rawCoverEmpty.netCashflow },
+    ],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'ms-c1', date: '2026-01-01', type: '入金', amount: 200000 }],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const sMs = calcPortfolioSummary(missingShortData, 'avg', '2026-02-10');
+  const expShortLoss = -(rawShortOpen.fee + rawShortOpen.tax + rawShortOpen.borrowFee + rawCoverEmpty.fee);
+  assert(Math.abs(sMs.totalRealizedPnl - expShortLoss) < 0.05, `Expected short cover loss ${expShortLoss}, got ${sMs.totalRealizedPnl}`);
+  assert(Math.abs((sMs.cashBalance - 200000) - sMs.totalRealizedPnl) < 0.05, 'Cash closure must hold when short cover omits margin/collateral');
+
+  // (d) 增資日 calcNavPeriodDeltas：日與週漲跌幅 pct 必須扣除資金進出（pureDiff / baseNav）
+  const capFlowDeltaData = {
+    stocks: [],
+    transactions: [],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [
+      { id: 'cd-1', date: '2026-01-01', type: '入金', amount: 1000000 },
+      { id: 'cd-2', date: '2026-06-16', type: '入金', amount: 500000 },
+    ],
+    navSnapshots: [
+      { date: '2026-06-05', totalNav: 1000000, loanBalance: 0, netProfit: 0, source: 'manual' },
+      { date: '2026-06-12', totalNav: 1000000, loanBalance: 0, netProfit: 0, source: 'manual' },
+      { date: '2026-06-15', totalNav: 1000000, loanBalance: 0, netProfit: 0, source: 'manual' },
+    ],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const sCd = calcPortfolioSummary(capFlowDeltaData, 'avg', '2026-06-16');
+  const dCd = calcNavPeriodDeltas(capFlowDeltaData, sCd, '2026-06-16');
+  assert.strictEqual(dCd.daily.diff, 500000);
+  assert.strictEqual(dCd.daily.pureDiff, 0);
+  assert.strictEqual(dCd.daily.pct, 0, 'Daily pct must exclude same-day capital inflow');
+  assert.strictEqual(dCd.weekly.wtdDiff, 0, 'WTD diff must exclude current-week capital inflow');
+  assert.strictEqual(dCd.weekly.wtdPct, 0, 'WTD pct must exclude current-week capital inflow');
+  // (e) 未實現賣出預估稅費動態沿用該股最後一筆交易之折數／低消，且與昨收估值口徑完全一致
+  const customFeeData = {
+    stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000, prevClose: 1000, prevCloseDate: '2026-06-20' }],
+    transactions: [
+      { id: 'cf-fee-1', code: '2330', date: '2026-06-10', type: '買進', price: 1000, shares: 50, discount: 0.6, minFee: 1, netCashflow: -50042 },
+    ],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [{ id: 'cf-fee-cap', date: '2026-06-01', type: '入金', amount: 100000 }],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const sCustomFee = calcPortfolioSummary(customFeeData, 'avg', '2026-06-20');
+  const mCustomFee = sCustomFee.stockMetrics[0];
+  // 50,000 * 0.001425 * 0.6 = 42.75 -> floor = 42 (若寫死 0.18 折低消 20 會算成 20)
+  assert.strictEqual(mCustomFee.estFeeDiscount, 0.6);
+  assert.strictEqual(mCustomFee.estMinFee, 1);
+  assert.strictEqual(mCustomFee.estFee, 42, 'Unrealized estFee must inherit last trade discount=0.6 & minFee=1 and floor to integer 42');
+  assert.strictEqual(mCustomFee.estTax, 150, '50,000 * 0.003 must equal integer 150');
+  const dCustomFee = calcNavPeriodDeltas(customFeeData, sCustomFee, '2026-06-20');
+  assert.strictEqual(dCustomFee.daily.mode, 'prevCloseEst');
+  assert.strictEqual(dCustomFee.daily.diff, 0, 'prevCloseEst must use same dynamic discount/minFee so equal price yields exact 0 diff');
+
+  // 零股低消 1 元情境（5,000 * 0.001425 * 0.18 = 1.28 -> floor = 1，而非寫死 20）
+  const oddLotHoldData = {
+    stocks: [{ code: '2330', name: '台積電', category: '個股', market: 'TWSE', currentPrice: 1000 }],
+    transactions: [
+      { id: 'ol-1', code: '2330', date: '2026-06-10', type: '買進', price: 1000, shares: 5, discount: 0.18, minFee: 1, netCashflow: -5001 },
+    ],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+  const mOdd = calcPortfolioSummary(oddLotHoldData, 'avg', '2026-06-20').stockMetrics[0];
+  assert.strictEqual(mOdd.estFee, 1, 'Odd-lot unrealized estFee must inherit minFee=1 instead of hardcoded 20');
 }
 
 console.log('ALL FINANCIAL ENGINE + CREDIT + MULTI-LOAN + DIV-INFER + SYMBOL-DICT + ETF-LOOKTHROUGH + DAYTRADE-TREND + BACKUP-EXPORT-ROUNDTRIP + PRICES-SYNC ASSERTIONS PASSED (ESM)!');

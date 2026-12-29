@@ -128,16 +128,21 @@ export function calcRSI(closes, period = 14) {
     if (diff >= 0) avgGain += diff;
     else avgLoss += Math.abs(diff);
   }
+  const toRsi = (gain, loss) => {
+    if (gain === 0 && loss === 0) return 50;
+    if (loss === 0) return 100;
+    return Math.round((100 - 100 / (1 + gain / loss)) * 100) / 100;
+  };
   avgGain /= period;
   avgLoss /= period;
-  out[period] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+  out[period] = toRsi(avgGain, avgLoss);
   for (let i = period + 1; i < n; i++) {
     const diff = closes[i] - closes[i - 1];
     const gain = diff > 0 ? diff : 0;
     const loss = diff < 0 ? Math.abs(diff) : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    out[i] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+    out[i] = toRsi(avgGain, avgLoss);
   }
   return out;
 }

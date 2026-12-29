@@ -450,6 +450,7 @@ export function parseBatchTransactionsRows(input, existingStocks = [], existingT
       price: isPriceType ? price : 0,
       shares: type === '配息' ? 0 : shares,
       discount: Math.round(discount * 10000) / 10000,
+      minFee: Math.round(minFee * 100) / 100,
       feeBefore: Math.round(finalFeeBefore * 100) / 100,
       fee: Math.round(finalFee * 100) / 100,
       tax: Math.round(finalTax * 100) / 100,

@@ -279,7 +279,7 @@ export function reconstructDailyNavSnapshots(data, priceHistoryByCode = {}, toda
           ? (st.spotCostBasis + st.marginFullCost) / longShares
           : meta.fallbackPrice;
       if (px > 0) {
-        totalStockValue += m.estimateEquityAtPrice(px, meta.isEtf, null).marketValue;
+        totalStockValue += m.estimateEquityAtPrice(px, meta.isEtf, d).marketValue;
       }
     }
 

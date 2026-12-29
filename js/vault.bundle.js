@@ -28,9 +28,9 @@
   ]);
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.0";
-  var APP_VERSION_NUM = "1.0.0";
-  var APP_BUILD_DATE = "2026-12-28" ? "2026-12-28" : "dev";
+  var APP_VERSION = "v1.0.1";
+  var APP_VERSION_NUM = "1.0.1";
+  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "alan210@gmail.com";

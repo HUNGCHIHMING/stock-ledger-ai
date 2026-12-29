@@ -2716,6 +2716,23 @@ try {
     }
   }
 
+  // 11) RSI 全平盤邊界（應回傳 50 而非 100）與月營收缺月 MoM 防跨月誤算
+  {
+    const flatRsi = Indicators.calcRSI(Array(20).fill(100), 14);
+    assert.strictEqual(flatRsi[14], 50, 'Flat price series RSI must be neutral 50, not 100');
+    assert.strictEqual(flatRsi[19], 50, 'Sustained flat price series RSI must remain 50');
+
+    const gapRevs = Data.parseMonthlyRevenues([
+      { revenue_year: 2025, revenue_month: 12, revenue: 100e8 },
+      { revenue_year: 2026, revenue_month: 1, revenue: 110e8 },
+      { revenue_year: 2026, revenue_month: 3, revenue: 132e8 },
+    ]);
+    assert.strictEqual(gapRevs[1].ym, '2026-01');
+    assert.strictEqual(gapRevs[1].momPct, 10, 'Consecutive year-crossing 2025-12 -> 2026-01 MoM must be +10%');
+    assert.strictEqual(gapRevs[2].ym, '2026-03');
+    assert.strictEqual(gapRevs[2].momPct, null, 'Missing 2026-02 must yield null MoM instead of comparing against 2026-01');
+  }
+
   console.log('ALL ANALYSIS ENGINE ASSERTIONS PASSED (ESM): indicators, data/twse/news/bridge/market, AI config/models/providers/prompts/parser/renderer/local_diag + 4-layer funnel + Ollama + Chart alignment/KD 20-80/DIL/QA gating + Claude web + Auto local diag + History backfill/adj verified.');
 } finally {
   if (origFetch === undefined) delete globalThis.fetch;

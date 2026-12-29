@@ -28,14 +28,18 @@ function walkDir(dir, base = dir, out = []) {
 
 function getTrackedFiles() {
   try {
-    const out = execFileSync('git', ['-c', 'core.fsmonitor=false', 'ls-files'], {
+    const out = execFileSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard'], {
       cwd: rootDir,
       encoding: 'utf8',
     });
-    return out
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    return Array.from(
+      new Set(
+        out
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
   } catch (_) {
     return walkDir(rootDir);
   }
@@ -393,7 +397,7 @@ for (const rel of codeFiles) {
 }
 
 // 9. 換行符一致性檢查
-const LF_EXTS = new Set(['.command', '.sh', '.py', '.js', '.mjs', '.json', '.html', '.css', '.md']);
+const LF_EXTS = new Set(['.command', '.sh', '.py', '.js', '.mjs', '.json', '.html', '.css', '.md', '.yml', '.yaml']);
 for (const rel of trackedFiles) {
   if (rel.startsWith('vendor/') || rel === 'package-lock.json') continue;
   const full = path.join(rootDir, rel);

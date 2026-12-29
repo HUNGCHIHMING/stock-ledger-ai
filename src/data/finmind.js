@@ -659,10 +659,13 @@ export function parseMonthlyRevenues(rows) {
     });
   }
   const sorted = Array.from(mapByYm.values()).sort((a, b) => (a.ym < b.ym ? -1 : 1));
-  return sorted.map((item, idx) => {
+  return sorted.map((item) => {
     const prevYearYm = `${item.year - 1}-${String(item.month).padStart(2, '0')}`;
     const prevY = mapByYm.get(prevYearYm);
-    const prevM = idx > 0 ? sorted[idx - 1] : null;
+    const prevMonthY = item.month === 1 ? item.year - 1 : item.year;
+    const prevMonthM = item.month === 1 ? 12 : item.month - 1;
+    const prevMonthYm = `${prevMonthY}-${String(prevMonthM).padStart(2, '0')}`;
+    const prevM = mapByYm.get(prevMonthYm);
     const yoyPct = prevY && prevY.rawRevenue > 0 ? ((item.rawRevenue - prevY.rawRevenue) / prevY.rawRevenue) * 100 : null;
     const momPct = prevM && prevM.rawRevenue > 0 ? ((item.rawRevenue - prevM.rawRevenue) / prevM.rawRevenue) * 100 : null;
     return {

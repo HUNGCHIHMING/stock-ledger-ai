@@ -1,6 +1,8 @@
 import {
   todayLocalISO,
   calcTradeFees,
+  estimateMarginRepayFifo,
+  MARGIN_INTEREST_LOT_POLICY,
   calcXIRR,
   calcStockMetrics,
   calcPortfolioSummary,
@@ -63,6 +65,8 @@ import { getUiPrefs, saveUiPrefs, onUiPrefsChange } from '../shared/ui_prefs.js'
 export const PortfolioEngine = {
   todayLocalISO,
   calcTradeFees,
+  estimateMarginRepayFifo,
+  MARGIN_INTEREST_LOT_POLICY,
   calcXIRR,
   calcStockMetrics,
   calcPortfolioSummary,

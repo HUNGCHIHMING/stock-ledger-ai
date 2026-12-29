@@ -1,9 +1,9 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.0.0";
-  var APP_VERSION_NUM = "1.0.0";
-  var APP_BUILD_DATE = "2026-12-28" ? "2026-12-28" : "dev";
+  var APP_VERSION = "v1.0.1";
+  var APP_VERSION_NUM = "1.0.1";
+  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "alan210@gmail.com";
@@ -239,6 +239,23 @@
       format: "Markdown（.md）",
       desc: "跨平台純文字排版報告（含資產總覽、持股表、自選與個股筆記），適合 Obsidian / Notion 查閱。",
       restore: "純閱讀歸檔格式（唯讀），不提供反向匯回系統。"
+    }
+  ];
+  var TRUST_BOUNDARY_ROWS = [
+    {
+      scope: "帳務與計算邊界",
+      boundary: "融資應計利息統一依「先進先出（FIFO）融資批次 × 實際動用本金 × 持有天數 ÷ 365」估算，不隨 AVG／FIFO 成本法切換而改變。除權息推算、還原權息圖表係依公開資料試算，不自動涵蓋所有現金／股票減資、分割、券商指定批次沖銷、T+2 交割計息差或零股特殊低消。",
+      responsibility: "若多筆融資向券商指定沖銷特定批次、涉及跨年利率調整，或遇除權息／減資／股票分割等公司行動，請一律以券商交割單與對帳單為準並人工核對調整。"
+    },
+    {
+      scope: "備份與資安責任",
+      boundary: "採純本機零上傳架構（WebCrypto PBKDF2-SHA256 + AES-256-GCM），無任何後端伺服器可代管或重設密碼。Chrome / Edge / Brave 支援自動覆寫 .vault.enc；Safari / Firefox 因瀏覽器限制改採「一鍵下載 .vault.enc」，安全等級相同。",
+      responsibility: "使用者須自行妥善保存「主密碼」、「緊急救援金鑰（TWST-...）」與 .vault.enc 備份檔；若三者同時遺失或未備份即清除瀏覽器資料，系統無法復原。明文匯出檔（JSON / Excel / CSV）不含加密，請勿公開上傳。"
+    },
+    {
+      scope: "AI 分析定位",
+      boundary: "免金鑰本機快速診斷、網頁 AI 貼回與自帶金鑰雲端／Ollama 分析皆屬於規則整理或大型語言模型生成內容，可能存在行情時間差、財報口徑誤差或模型幻覺。",
+      responsibility: "所有 AI 報告僅供個人覆盤、資訊整理與研究輔助，不構成任何投資建議、買賣邀約或漲跌預測；實際下單決策與交易風險概由使用者自負。"
     }
   ];
   var VENDOR_LIBRARIES = [
@@ -492,6 +509,12 @@
     if (exportFormatsBody) {
       exportFormatsBody.innerHTML = EXPORT_FORMAT_ROWS.map(
         (row) => `<tr><td><span class="guide-format-pill">${escapeHtml(row.format)}</span></td><td>${formatInlineCodeHtml(row.desc)}</td><td>${formatInlineCodeHtml(row.restore)}</td></tr>`
+      ).join("");
+    }
+    const trustBoundaryBody = document.getElementById("guideTrustBoundaryBody");
+    if (trustBoundaryBody) {
+      trustBoundaryBody.innerHTML = TRUST_BOUNDARY_ROWS.map(
+        (row) => `<tr><td><span class="guide-format-pill">${escapeHtml(row.scope)}</span></td><td>${formatInlineCodeHtml(row.boundary)}</td><td>${formatInlineCodeHtml(row.responsibility)}</td></tr>`
       ).join("");
     }
     const vendorBody = document.getElementById("guideVendorTableBody");

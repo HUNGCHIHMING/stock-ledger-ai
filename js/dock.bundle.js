@@ -2956,9 +2956,9 @@ ollama pull qwen2.5:7b</pre>
   }
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.0";
-  var APP_VERSION_NUM = "1.0.0";
-  var APP_BUILD_DATE = "2026-12-28" ? "2026-12-28" : "dev";
+  var APP_VERSION = "v1.0.1";
+  var APP_VERSION_NUM = "1.0.1";
+  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "alan210@gmail.com";
@@ -3697,12 +3697,22 @@ ollama pull qwen2.5:7b</pre>
     融券買進: 3,
     配息: 4
   };
+  var PRICE_TX_TYPES = /* @__PURE__ */ new Set(["買進", "賣出", "融資買進", "融資賣出", "融券賣出", "融券買進"]);
   var DEFAULT_MARGIN_RATE_PCT = 6.45;
   var DEFAULT_SHORT_RATE_PCT = 0.2;
+  var MARGIN_INTEREST_LOT_POLICY = "fifo";
   function parseISODays(iso) {
     const parts = String(iso || "").split("-").map(Number);
     if (parts.length !== 3 || parts.some(isNaN)) return null;
     return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 864e5);
+  }
+  function calcTwFee(gross, disc, minF) {
+    const feeBefore = gross * 1425e-6;
+    const fee = gross > 0 ? Math.max(Math.floor(feeBefore * disc + 1e-9), minF) : 0;
+    return { feeBefore, fee };
+  }
+  function calcTwTax(gross, taxRate) {
+    return gross > 0 ? Math.floor(gross * taxRate + 1e-9) : 0;
   }
   function sortTransactionsChronological(txs) {
     return [...txs || []].sort((a, b) => {
@@ -3720,10 +3730,11 @@ ollama pull qwen2.5:7b</pre>
       spotShares: 0,
       spotCostBasis: 0,
       spotLots: [],
-      // 融資池
+      // 融資池（marginCostLots 僅供 FIFO 成本基礎計算；marginLots 獨立按先進先出追蹤融資動用本金、天數與利率，不受成本法切換影響）
       marginShares: 0,
       marginFullCost: 0,
       marginLoanBalance: 0,
+      marginCostLots: [],
       marginLots: [],
       // 融券池
       shortShares: 0,
@@ -3735,40 +3746,67 @@ ollama pull qwen2.5:7b</pre>
       totalDividends: 0,
       totalBuyCost: 0,
       totalSellProceeds: 0,
-      lastPrice: 0
+      lastPrice: 0,
+      // 追蹤該標的最近一次成交紀錄使用之手續費折數與最低手續費（供未實現預估稅費動態沿用）
+      lastFeeDiscount: null,
+      lastMinFee: null
     };
-    function consumeMarginLotsFifo(qty) {
+    function consumeMarginCostLotsFifo(qty) {
       let rem = qty;
       let soldFullCost = 0;
-      let autoLoan = 0;
-      while (rem > 1e-8 && state.marginLots.length > 0) {
-        const head = state.marginLots[0];
+      while (rem > 1e-8 && state.marginCostLots.length > 0) {
+        const head = state.marginCostLots[0];
         const take = Math.min(rem, head.shares);
-        const frac = head.shares > 0 ? take / head.shares : 0;
         soldFullCost += take * head.unitFullCost;
-        autoLoan += head.loan * frac;
         head.shares -= take;
-        head.loan -= head.loan * frac;
         rem -= take;
-        if (head.shares <= 1e-8) state.marginLots.shift();
+        if (head.shares <= 1e-8) state.marginCostLots.shift();
       }
-      return { soldFullCost, autoLoan };
+      return soldFullCost;
     }
-    function scaleDownMarginLotsProRata(soldShares, prevShares, repaidLoan) {
-      if (prevShares <= 0 || state.marginLots.length === 0) return;
-      const remainRatio = Math.max(0, (prevShares - soldShares) / prevShares);
-      const totalLoanBefore = state.marginLots.reduce((s, l) => s + l.loan, 0);
-      const targetLoanAfter = Math.max(0, state.marginLoanBalance - repaidLoan);
-      const loanScale = totalLoanBefore > 0 ? targetLoanAfter / totalLoanBefore : 0;
-      state.marginLots = state.marginLots.map((l) => ({
-        ...l,
-        shares: l.shares * remainRatio,
-        loan: l.loan * loanScale
-      })).filter((l) => l.shares > 1e-8);
+    function previewMarginLoanFifoByShares(qty) {
+      let rem = Math.max(0, Number(qty) || 0);
+      let autoLoan = 0;
+      for (const lot of state.marginLots) {
+        if (rem <= 1e-8) break;
+        if (lot.shares <= 1e-8) continue;
+        const take = Math.min(rem, lot.shares);
+        autoLoan += lot.loan * (take / lot.shares);
+        rem -= take;
+      }
+      return autoLoan;
+    }
+    function applyMarginLoanRepaymentFifo(sharesToConsume, repaidLoan, closingAll) {
+      if (closingAll) {
+        state.marginLots = [];
+        return;
+      }
+      let remShares = Math.max(0, Number(sharesToConsume) || 0);
+      if (remShares > 1e-8) {
+        for (const lot of state.marginLots) {
+          if (remShares <= 1e-8) break;
+          if (lot.shares <= 1e-8) continue;
+          const take = Math.min(remShares, lot.shares);
+          lot.shares = Math.max(0, lot.shares - take);
+          remShares -= take;
+        }
+      }
+      let remLoan = Math.max(0, Number(repaidLoan) || 0);
+      if (remLoan > 1e-8) {
+        for (const lot of state.marginLots) {
+          if (remLoan <= 1e-8) break;
+          if (lot.loan <= 1e-8) continue;
+          const pay = Math.min(remLoan, lot.loan);
+          lot.loan = Math.max(0, lot.loan - pay);
+          remLoan -= pay;
+        }
+      }
+      state.marginLots = state.marginLots.filter((l) => l.shares > 1e-8 || l.loan > 1e-6);
     }
     function applyTx(tx) {
       if (!tx) return { cashflowDelta: 0, realizedDelta: 0 };
       const cf = Number(tx.netCashflow) || 0;
+      let effectiveCf = cf;
       const txShares = Number(tx.shares) || 0;
       const txPrice = Number(tx.price) || 0;
       const txFee = Number(tx.fee) || 0;
@@ -3776,6 +3814,16 @@ ollama pull qwen2.5:7b</pre>
       const txBorrowFee = Number(tx.borrowFee) || 0;
       const prevRealized = state.realizedTradePnl;
       const prevDiv = state.totalDividends;
+      if (PRICE_TX_TYPES.has(tx.type)) {
+        if (tx.discount !== void 0 && tx.discount !== null && tx.discount !== "") {
+          const dVal = Number(tx.discount);
+          if (Number.isFinite(dVal) && dVal > 0) state.lastFeeDiscount = dVal;
+        }
+        if (tx.minFee !== void 0 && tx.minFee !== null && tx.minFee !== "") {
+          const mVal = Number(tx.minFee);
+          if (Number.isFinite(mVal) && mVal >= 0) state.lastMinFee = mVal;
+        }
+      }
       if (tx.type === "買進") {
         const cost = Math.abs(cf);
         state.totalBuyCost += cost;
@@ -3822,13 +3870,17 @@ ollama pull qwen2.5:7b</pre>
         const loan = hasExplicitLoan ? Number(tx.marginLoan) : Math.max(0, txPrice * txShares + txFee - outCash);
         const fullCost = outCash + loan;
         const rate = Number(tx.marginRate) > 0 ? Number(tx.marginRate) : DEFAULT_MARGIN_RATE_PCT;
+        const unitFullCost = txShares > 0 ? fullCost / txShares : 0;
         state.totalBuyCost += outCash;
         state.marginShares += txShares;
         state.marginFullCost += fullCost;
         state.marginLoanBalance += loan;
+        if (costMethod === "fifo") {
+          state.marginCostLots.push({ shares: txShares, unitFullCost });
+        }
         state.marginLots.push({
           shares: txShares,
-          unitFullCost: txShares > 0 ? fullCost / txShares : 0,
+          unitFullCost,
           loan,
           date: tx.date || "",
           rate
@@ -3838,41 +3890,36 @@ ollama pull qwen2.5:7b</pre>
         const prevShares = state.marginShares;
         const soldShares = Math.min(txShares, prevShares);
         let soldFullCost = 0;
-        let autoLoan = 0;
         if (costMethod === "fifo") {
-          const res = consumeMarginLotsFifo(txShares);
-          soldFullCost = res.soldFullCost;
-          autoLoan = res.autoLoan;
+          soldFullCost = consumeMarginCostLotsFifo(txShares);
         } else {
           const avgFull = prevShares > 0 ? state.marginFullCost / prevShares : 0;
-          const avgLoan = prevShares > 0 ? state.marginLoanBalance / prevShares : 0;
           soldFullCost = avgFull * soldShares;
-          autoLoan = avgLoan * soldShares;
         }
+        const autoLoan = previewMarginLoanFifoByShares(soldShares);
         const nextSharesRaw = Math.max(0, prevShares - txShares);
         const closingAll = nextSharesRaw < 1e-6;
         const hasExplicitLoan = tx.marginLoan !== void 0 && tx.marginLoan !== null && tx.marginLoan !== "" && Number(tx.marginLoan) > 0;
-        let repaidLoan = closingAll ? state.marginLoanBalance : hasExplicitLoan ? Math.min(state.marginLoanBalance, Number(tx.marginLoan)) : Math.min(state.marginLoanBalance, autoLoan);
-        if (costMethod !== "fifo" && !closingAll) {
-          scaleDownMarginLotsProRata(soldShares, prevShares, repaidLoan);
-        } else if (costMethod === "fifo" && !closingAll && hasExplicitLoan) {
-          const remainingLotLoan = state.marginLots.reduce((s, l) => s + l.loan, 0);
-          const targetLoan = Math.max(0, state.marginLoanBalance - repaidLoan);
-          if (remainingLotLoan > 0) {
-            const factor = targetLoan / remainingLotLoan;
-            state.marginLots.forEach((l) => {
-              l.loan *= factor;
-            });
+        const declaredLoan = hasExplicitLoan ? Number(tx.marginLoan) : 0;
+        const repaidLoan = closingAll ? state.marginLoanBalance : hasExplicitLoan ? Math.min(state.marginLoanBalance, declaredLoan) : Math.min(state.marginLoanBalance, autoLoan);
+        if (!hasExplicitLoan && repaidLoan > 0 && txPrice * txShares > 0) {
+          const grossNetBeforeLoan = txPrice * txShares - txFee - txTax - Math.max(0, Number(tx.interest) || 0);
+          if (cf > grossNetBeforeLoan - repaidLoan * 0.5) {
+            effectiveCf = cf - repaidLoan;
           }
+        } else if (hasExplicitLoan && closingAll && Math.abs(repaidLoan - declaredLoan) > 1e-6) {
+          effectiveCf = cf - (repaidLoan - declaredLoan);
         }
-        state.totalSellProceeds += cf;
-        state.realizedTradePnl += cf + repaidLoan - soldFullCost;
+        applyMarginLoanRepaymentFifo(soldShares, repaidLoan, closingAll);
+        state.totalSellProceeds += effectiveCf;
+        state.realizedTradePnl += effectiveCf + repaidLoan - soldFullCost;
         state.marginFullCost = Math.max(0, state.marginFullCost - soldFullCost);
         state.marginLoanBalance = Math.max(0, state.marginLoanBalance - repaidLoan);
         state.marginShares = closingAll ? 0 : nextSharesRaw;
         if (closingAll) {
           state.marginFullCost = 0;
           state.marginLoanBalance = 0;
+          state.marginCostLots = [];
           state.marginLots = [];
         }
         if (txPrice > 0) state.lastPrice = txPrice;
@@ -3880,38 +3927,42 @@ ollama pull qwen2.5:7b</pre>
         const outCash = Math.abs(cf);
         state.totalBuyCost += outCash;
         const prevShares = state.marginShares;
-        const moveShares = txShares > 0 ? Math.min(txShares, prevShares) : prevShares;
-        const closingAll = prevShares > 0 && Math.abs(prevShares - moveShares) < 1e-6;
+        const prevLoan = state.marginLoanBalance;
         const hasExplicitLoan = tx.marginLoan !== void 0 && tx.marginLoan !== null && tx.marginLoan !== "" && Number(tx.marginLoan) > 0;
-        const ratioLoan = prevShares > 0 ? state.marginLoanBalance * (moveShares / prevShares) : state.marginLoanBalance;
-        const repaidLoan = closingAll ? state.marginLoanBalance : hasExplicitLoan ? Math.min(state.marginLoanBalance, Number(tx.marginLoan)) : Math.min(state.marginLoanBalance, ratioLoan);
+        const explicitLoanVal = hasExplicitLoan ? Number(tx.marginLoan) : 0;
+        const isPartialPrincipalOnly = txShares <= 0 && hasExplicitLoan && explicitLoanVal < prevLoan - 1e-6;
+        const moveShares = isPartialPrincipalOnly ? 0 : txShares > 0 ? Math.min(txShares, prevShares) : prevShares;
+        const autoLoanForMove = moveShares > 0 ? previewMarginLoanFifoByShares(moveShares) : prevLoan;
+        const rawRepaidLoan = hasExplicitLoan ? Math.min(prevLoan, explicitLoanVal) : Math.min(prevLoan, autoLoanForMove);
+        const loanCleared = prevLoan - rawRepaidLoan <= 1e-6;
+        const effectiveMoveShares = loanCleared && prevShares > 0 ? prevShares : moveShares;
+        const closingAll = prevShares > 0 && (loanCleared || Math.abs(prevShares - effectiveMoveShares) < 1e-6);
+        const repaidLoan = closingAll ? prevLoan : rawRepaidLoan;
         let movedFullCost = 0;
-        if (moveShares > 0) {
+        if (effectiveMoveShares > 0) {
           if (costMethod === "fifo") {
-            const res = consumeMarginLotsFifo(moveShares);
-            movedFullCost = res.soldFullCost;
+            movedFullCost = consumeMarginCostLotsFifo(effectiveMoveShares);
+            state.spotLots.push({ shares: effectiveMoveShares, unitCost: movedFullCost / effectiveMoveShares });
           } else {
             const avgFull = prevShares > 0 ? state.marginFullCost / prevShares : 0;
-            movedFullCost = avgFull * moveShares;
-            if (!closingAll) scaleDownMarginLotsProRata(moveShares, prevShares, repaidLoan);
-          }
-          if (costMethod === "fifo") {
-            state.spotLots.push({ shares: moveShares, unitCost: moveShares > 0 ? movedFullCost / moveShares : 0 });
-          } else {
+            movedFullCost = avgFull * effectiveMoveShares;
             state.spotCostBasis += movedFullCost;
           }
-          state.spotShares += moveShares;
+          state.spotShares += effectiveMoveShares;
           state.marginFullCost = Math.max(0, state.marginFullCost - movedFullCost);
-          state.marginShares = closingAll ? 0 : Math.max(0, prevShares - moveShares);
+          state.marginShares = closingAll ? 0 : Math.max(0, prevShares - effectiveMoveShares);
         }
-        state.marginLoanBalance = Math.max(0, state.marginLoanBalance - repaidLoan);
+        applyMarginLoanRepaymentFifo(effectiveMoveShares, repaidLoan, closingAll);
+        state.marginLoanBalance = Math.max(0, prevLoan - repaidLoan);
         if (closingAll || state.marginShares < 1e-6) {
           state.marginShares = 0;
           state.marginFullCost = 0;
           state.marginLoanBalance = 0;
+          state.marginCostLots = [];
           state.marginLots = [];
         }
-        const interestPaid = Math.max(0, outCash - repaidLoan);
+        const hasExplicitInterest = tx.interest !== void 0 && tx.interest !== null && tx.interest !== "" && Number(tx.interest) >= 0;
+        const interestPaid = hasExplicitInterest ? Number(tx.interest) : Math.max(0, outCash - repaidLoan);
         state.realizedTradePnl -= interestPaid;
       } else if (tx.type === "融券賣出") {
         const deposit = Math.abs(cf);
@@ -3961,8 +4012,15 @@ ollama pull qwen2.5:7b</pre>
           releasedMargin = state.shortMarginBalance;
           releasedCollateral = state.shortCollateralBalance;
         }
-        state.totalSellProceeds += cf;
-        state.realizedTradePnl += cf - releasedMargin;
+        const hasExplicitShortMargin = tx.shortMargin !== void 0 && tx.shortMargin !== null && tx.shortMargin !== "" && Number(tx.shortMargin) > 0;
+        const hasExplicitShortColl = tx.shortCollateral !== void 0 && tx.shortCollateral !== null && tx.shortCollateral !== "" && Number(tx.shortCollateral) > 0;
+        if (!hasExplicitShortMargin && !hasExplicitShortColl && (releasedMargin > 0 || releasedCollateral > 0) && txPrice * txShares > 0) {
+          if (cf < -(txPrice * txShares) * 0.5) {
+            effectiveCf = cf + releasedMargin + releasedCollateral;
+          }
+        }
+        state.totalSellProceeds += effectiveCf;
+        state.realizedTradePnl += effectiveCf - releasedMargin;
         state.shortMarginBalance = closingAll ? 0 : Math.max(0, state.shortMarginBalance - releasedMargin);
         state.shortCollateralBalance = closingAll ? 0 : Math.max(0, state.shortCollateralBalance - releasedCollateral);
         state.shortShares = closingAll ? 0 : nextSharesRaw;
@@ -3974,23 +4032,25 @@ ollama pull qwen2.5:7b</pre>
           if (state.spotShares > 0 && state.marginShares > 0 && totalLong > 0) {
             const toMargin = Math.floor(txShares * (state.marginShares / totalLong));
             const toSpot = txShares - toMargin;
-            if (costMethod === "fifo") {
-              if (toSpot > 0) {
-                const fSpot = (state.spotShares + toSpot) / state.spotShares;
-                state.spotLots = state.spotLots.map((l) => ({ shares: l.shares * fSpot, unitCost: l.unitCost / fSpot }));
+            if (costMethod === "fifo" && toSpot > 0) {
+              const fSpot = (state.spotShares + toSpot) / state.spotShares;
+              state.spotLots = state.spotLots.map((l) => ({ shares: l.shares * fSpot, unitCost: l.unitCost / fSpot }));
+            }
+            if (toMargin > 0) {
+              const fMargin = (state.marginShares + toMargin) / state.marginShares;
+              if (costMethod === "fifo") {
+                state.marginCostLots = state.marginCostLots.map((l) => ({ shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
               }
-              if (toMargin > 0) {
-                const fMargin = (state.marginShares + toMargin) / state.marginShares;
-                state.marginLots = state.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
-              }
+              state.marginLots = state.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             }
             state.spotShares += toSpot;
             state.marginShares += toMargin;
           } else if (state.marginShares > 0 && state.spotShares <= 0) {
+            const fMargin = (state.marginShares + txShares) / state.marginShares;
             if (costMethod === "fifo") {
-              const fMargin = (state.marginShares + txShares) / state.marginShares;
-              state.marginLots = state.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
+              state.marginCostLots = state.marginCostLots.map((l) => ({ shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             }
+            state.marginLots = state.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             state.marginShares += txShares;
           } else {
             if (costMethod === "fifo") {
@@ -4009,14 +4069,14 @@ ollama pull qwen2.5:7b</pre>
         state.totalSellProceeds += cf;
       }
       return {
-        cashflowDelta: cf,
+        cashflowDelta: effectiveCf,
         realizedDelta: state.realizedTradePnl - prevRealized + (state.totalDividends - prevDiv)
       };
     }
     function finalize() {
       if (costMethod === "fifo") {
         state.spotCostBasis = state.spotLots.reduce((s, l) => s + l.shares * l.unitCost, 0);
-        state.marginFullCost = state.marginLots.reduce((s, l) => s + l.shares * l.unitFullCost, 0);
+        state.marginFullCost = state.marginCostLots.reduce((s, l) => s + l.shares * l.unitFullCost, 0);
       }
       state.spotShares = Math.abs(state.spotShares) < 1e-6 ? 0 : Math.round(state.spotShares * 1e6) / 1e6;
       state.marginShares = Math.abs(state.marginShares) < 1e-6 ? 0 : Math.round(state.marginShares * 1e6) / 1e6;
@@ -4025,6 +4085,7 @@ ollama pull qwen2.5:7b</pre>
       if (state.marginShares === 0) {
         state.marginFullCost = 0;
         state.marginLoanBalance = 0;
+        state.marginCostLots = [];
         state.marginLots = [];
       }
       if (state.shortShares === 0) {
@@ -4048,8 +4109,13 @@ ollama pull qwen2.5:7b</pre>
       }
       return Math.round(total);
     }
-    function estimateEquityAtPrice(price, isEtf, todayISO = null) {
+    function estimateEquityAtPrice(price, isEtf, todayISO = null, feeOpts = null) {
       const px = Number(price) || 0;
+      const optDisc = feeOpts && Number(feeOpts.discount) > 0 ? Number(feeOpts.discount) : null;
+      const optMinF = feeOpts && feeOpts.minFee !== void 0 && feeOpts.minFee !== null && feeOpts.minFee !== "" && Number(feeOpts.minFee) >= 0 ? Number(feeOpts.minFee) : null;
+      const effDisc = optDisc ?? (state.lastFeeDiscount > 0 ? state.lastFeeDiscount : 0.18);
+      const effMinFee = optMinF ?? (state.lastMinFee !== null && state.lastMinFee >= 0 ? state.lastMinFee : 20);
+      const taxRate = isEtf ? 1e-3 : 3e-3;
       let spotGross = 0;
       let spotLiq = 0;
       let spotEstFeeBefore = 0;
@@ -4057,9 +4123,10 @@ ollama pull qwen2.5:7b</pre>
       let spotEstTax = 0;
       if (state.spotShares > 0 && px > 0) {
         spotGross = px * state.spotShares;
-        spotEstFeeBefore = spotGross * 1425e-6;
-        spotEstFee = Math.max(spotEstFeeBefore * 0.18, 20);
-        spotEstTax = spotGross * (isEtf ? 1e-3 : 3e-3);
+        const sf = calcTwFee(spotGross, effDisc, effMinFee);
+        spotEstFeeBefore = sf.feeBefore;
+        spotEstFee = sf.fee;
+        spotEstTax = calcTwTax(spotGross, taxRate);
         spotLiq = spotGross - spotEstFee - spotEstTax;
       }
       let marginGross = 0;
@@ -4071,9 +4138,10 @@ ollama pull qwen2.5:7b</pre>
       let marginNetEquity = 0;
       if (state.marginShares > 0 && px > 0) {
         marginGross = px * state.marginShares;
-        marginEstFeeBefore = marginGross * 1425e-6;
-        marginEstFee = Math.max(marginEstFeeBefore * 0.18, 20);
-        marginEstTax = marginGross * (isEtf ? 1e-3 : 3e-3);
+        const mf = calcTwFee(marginGross, effDisc, effMinFee);
+        marginEstFeeBefore = mf.feeBefore;
+        marginEstFee = mf.fee;
+        marginEstTax = calcTwTax(marginGross, taxRate);
         marginLiq = marginGross - marginEstFee - marginEstTax;
         marginAccruedInterest = todayISO ? calcAccruedMarginInterest(todayISO) : 0;
         marginNetEquity = marginLiq - state.marginLoanBalance - marginAccruedInterest;
@@ -4084,7 +4152,7 @@ ollama pull qwen2.5:7b</pre>
       let shortNetEquity = 0;
       if (state.shortShares > 0 && px > 0) {
         shortGross = px * state.shortShares;
-        shortEstBuyFee = Math.max(shortGross * 1425e-6 * 0.18, 20);
+        shortEstBuyFee = calcTwFee(shortGross, effDisc, effMinFee).fee;
         shortCoverCost = shortGross + shortEstBuyFee;
         shortNetEquity = state.shortMarginBalance + state.shortCollateralBalance - shortCoverCost;
       }
@@ -4092,6 +4160,8 @@ ollama pull qwen2.5:7b</pre>
       const maintDenominator = state.marginLoanBalance + state.shortShares * px;
       const maintenanceRatio = px > 0 && maintDenominator > 0 ? maintNumerator / maintDenominator : null;
       return {
+        estFeeDiscount: effDisc,
+        estMinFee: effMinFee,
         estFeeBefore: spotEstFeeBefore + marginEstFeeBefore,
         estFee: spotEstFee + marginEstFee + shortEstBuyFee,
         estTax: spotEstTax + marginEstTax,
@@ -4318,10 +4388,10 @@ ollama pull qwen2.5:7b</pre>
     const machine = createPositionMachine(costMethod);
     const cashflows = [];
     for (const tx of sortedTxs) {
-      const cf = Number(tx.netCashflow) || 0;
-      machine.applyTx(tx);
-      if (tx.type !== "配股" && Math.abs(cf) > 1e-9) {
-        cashflows.push({ date: tx.date, amount: cf });
+      const res = machine.applyTx(tx);
+      const effCf = res.cashflowDelta;
+      if (tx.type !== "配股" && Math.abs(effCf) > 1e-9) {
+        cashflows.push({ date: tx.date, amount: effCf });
       }
     }
     const st = machine.finalize();
@@ -4381,6 +4451,7 @@ ollama pull qwen2.5:7b</pre>
       hasPosition,
       marginLoanBalance: st.marginLoanBalance,
       marginAccruedInterest: eq.marginAccruedInterest,
+      marginInterestPolicy: MARGIN_INTEREST_LOT_POLICY,
       marginLots: st.marginLots.map((l) => ({ ...l })),
       shortMarginBalance: st.shortMarginBalance,
       shortCollateralBalance: st.shortCollateralBalance,
@@ -4392,6 +4463,8 @@ ollama pull qwen2.5:7b</pre>
       maintenanceRatio: eq.maintenanceRatio,
       costBasis,
       avgCost,
+      estFeeDiscount: eq.estFeeDiscount,
+      estMinFee: eq.estMinFee,
       estFeeBefore: eq.estFeeBefore,
       estFee: eq.estFee,
       estTax: eq.estTax,
@@ -4430,18 +4503,29 @@ ollama pull qwen2.5:7b</pre>
     return sum;
   }
   function calcPortfolioSummary(data, costMethod = "avg", todayISO = todayLocalISO()) {
+    const stocksList = data.stocks || [];
+    const knownCodes = new Set(stocksList.map((s) => s.code));
+    const codeByName = new Map(stocksList.filter((s) => s && s.name).map((s) => [s.name, s.code]));
     const txByCode = /* @__PURE__ */ new Map();
     for (const tx of data.transactions || []) {
       if (!txByCode.has(tx.code)) txByCode.set(tx.code, []);
       txByCode.get(tx.code).push(tx);
     }
     const dtByCode = /* @__PURE__ */ new Map();
+    const orphanDayTrades = [];
     for (const dt of data.dayTrades || []) {
-      const key = dt.code || dt.name;
-      if (!dtByCode.has(key)) dtByCode.set(key, []);
-      dtByCode.get(key).push(dt);
+      if (!dt) continue;
+      let resolvedCode = null;
+      if (dt.code && knownCodes.has(dt.code)) resolvedCode = dt.code;
+      else if (!dt.code && dt.name && codeByName.has(dt.name)) resolvedCode = codeByName.get(dt.name);
+      if (resolvedCode) {
+        if (!dtByCode.has(resolvedCode)) dtByCode.set(resolvedCode, []);
+        dtByCode.get(resolvedCode).push(dt);
+      } else {
+        orphanDayTrades.push(dt);
+      }
     }
-    const stockMetrics = (data.stocks || []).map(
+    const stockMetrics = stocksList.map(
       (st) => calcStockMetrics(st, txByCode.get(st.code) || [], dtByCode.get(st.code) || [], costMethod, todayISO)
     );
     let totalBuyCost = 0;
@@ -4480,6 +4564,19 @@ ollama pull qwen2.5:7b</pre>
       maintDen += m.maintDenominator || 0;
       for (const cf of m.cashflows) {
         allStockCashflows.push(cf);
+      }
+    }
+    for (const dt of orphanDayTrades) {
+      const pnl = Number(dt.netPnl) || 0;
+      if (dt.linkedToLedger) {
+        totalLinkedDayTradePnl += pnl;
+      } else {
+        totalUnlinkedDayTradePnl += pnl;
+        totalRealizedPnl += pnl;
+        totalSellAndDiv += pnl;
+        if (dt.date && Math.abs(pnl) > 1e-9) {
+          allStockCashflows.push({ date: dt.date, amount: pnl });
+        }
       }
     }
     const totalDayTradePnl = (data.dayTrades || []).reduce((s, d) => s + (Number(d.netPnl) || 0), 0);
@@ -4523,6 +4620,7 @@ ollama pull qwen2.5:7b</pre>
       totalCombinedPnl: totalRealizedPnl + totalUnrealizedPnl,
       totalMarginLoan,
       totalMarginAccruedInterest,
+      marginInterestPolicy: MARGIN_INTEREST_LOT_POLICY,
       totalShortMarketValue,
       totalShortMargin,
       totalShortCollateral,
@@ -4621,7 +4719,7 @@ ollama pull qwen2.5:7b</pre>
         const longShares = st.spotShares + st.marginShares;
         const px = st.lastPrice > 0 ? st.lastPrice : longShares > 0 && st.spotCostBasis + st.marginFullCost > 0 ? (st.spotCostBasis + st.marginFullCost) / longShares : meta.fallbackPrice;
         if (px > 0) {
-          totalStockValue += m.estimateEquityAtPrice(px, meta.isEtf, null).marketValue;
+          totalStockValue += m.estimateEquityAtPrice(px, meta.isEtf, d).marketValue;
         }
       }
       const loanState = calcLoanStateAtDate(data, d);
@@ -4673,8 +4771,6 @@ ollama pull qwen2.5:7b</pre>
     const snapshots = getEffectiveNavSnapshots(data);
     const todayISO = summary && summary.todayISO || todayLocalISO();
     const curYear = todayISO.slice(0, 4);
-    const initLoanState = calcLoanStateAtDate(data, null);
-    const baseDisbFallback = initLoanState.disbursedCash;
     const yearEndSnap = /* @__PURE__ */ new Map();
     for (const sn of snapshots) {
       const y = String(sn.date || "").slice(0, 4);
@@ -4694,19 +4790,15 @@ ollama pull qwen2.5:7b</pre>
         payByYear.set(y, (payByYear.get(y) || 0) + (Number(mp.amount) || 0));
       }
     }
-    const capByYear = /* @__PURE__ */ new Map();
-    for (const cf of data.capitalFlows || []) {
-      if (cf.date) {
-        const y = cf.date.slice(0, 4);
-        const signed = cf.type === "出金" ? -Math.abs(Number(cf.amount) || 0) : Math.abs(Number(cf.amount) || 0);
-        capByYear.set(y, (capByYear.get(y) || 0) + signed);
-      }
-    }
     const yearsSet = new Set(yearEndSnap.keys());
     if (summary) yearsSet.add(curYear);
     const years = Array.from(yearsSet).sort();
+    const firstYearNum = years.length > 0 ? Number(years[0]) : NaN;
+    const beforeFirstYearISO = Number.isFinite(firstYearNum) ? `${String(firstYearNum - 1).padStart(4, "0")}-12-31` : null;
+    let prevDisbursed = calcLoanStateAtDate(data, beforeFirstYearISO).disbursedCash;
+    let prevCumCap = beforeFirstYearISO ? getCumulativeCapitalIn(data.capitalFlows || [], beforeFirstYearISO) : 0;
     const rows = [];
-    let prevNav = baseDisbFallback;
+    let prevNav = prevDisbursed + prevCumCap;
     let prevProfit = 0;
     for (let i = 0; i < years.length; i++) {
       const y = years[i];
@@ -4714,13 +4806,16 @@ ollama pull qwen2.5:7b</pre>
       const isCurrentYear = y === curYear && summary;
       const totalNav = isCurrentYear ? summary.totalNav : snap ? Number(snap.totalNav) || 0 : prevNav;
       const refDate = isCurrentYear ? todayISO : snap ? snap.date : `${y}-12-31`;
-      const loanBalance = isCurrentYear ? summary.latestLoanBalance : snap && snap.loanBalance !== void 0 ? Number(snap.loanBalance) || 0 : calcLoanStateAtDate(data, refDate).totalLoanBalance;
-      const cumCapUpToYear = isCurrentYear ? summary.totalNetCapitalIn ?? getCumulativeCapitalIn(data.capitalFlows || []) : getCumulativeCapitalIn(data.capitalFlows || [], refDate);
+      const loanAtRef = calcLoanStateAtDate(data, refDate);
+      const loanBalance = isCurrentYear ? summary.latestLoanBalance : snap && snap.loanBalance !== void 0 ? Number(snap.loanBalance) || 0 : loanAtRef.totalLoanBalance;
+      const cumDisbUpToYear = isCurrentYear ? summary.bankDisbursement ?? loanAtRef.disbursedCash : loanAtRef.disbursedCash;
+      const cumCapUpToYear = isCurrentYear ? summary.totalNetCapitalIn ?? getCumulativeCapitalIn(data.capitalFlows || [], refDate) : getCumulativeCapitalIn(data.capitalFlows || [], refDate);
       const netProfitAfterLoan = isCurrentYear ? summary.netProfitAfterLoan : totalNav - loanBalance - cumCapUpToYear;
-      const yearCapIn = Math.round((capByYear.get(y) || 0) * 100) / 100;
-      const annualNavDiff = totalNav - prevNav - yearCapIn;
+      const yearCapIn = Math.round((cumCapUpToYear - prevCumCap) * 100) / 100;
+      const yearLoanIn = Math.round((cumDisbUpToYear - prevDisbursed) * 100) / 100;
+      const annualNavDiff = totalNav - prevNav - yearCapIn - yearLoanIn;
       const annualProfitDiff = i === 0 ? netProfitAfterLoan : netProfitAfterLoan - prevProfit;
-      const baseCapital = prevNav + Math.max(0, yearCapIn);
+      const baseCapital = prevNav + Math.max(0, yearCapIn) + Math.max(0, yearLoanIn);
       const annualReturnPct = baseCapital > 0 ? annualNavDiff / baseCapital : 0;
       rows.push({
         year: y,
@@ -4730,6 +4825,7 @@ ollama pull qwen2.5:7b</pre>
         loanBalance: Math.round(loanBalance * 100) / 100,
         netProfitAfterLoan: Math.round(netProfitAfterLoan * 100) / 100,
         annualCapitalIn: yearCapIn,
+        annualLoanIn: yearLoanIn,
         annualNavDiff: Math.round(annualNavDiff * 100) / 100,
         annualProfitDiff: Math.round(annualProfitDiff * 100) / 100,
         annualReturnPct,
@@ -4738,6 +4834,8 @@ ollama pull qwen2.5:7b</pre>
       });
       prevNav = totalNav;
       prevProfit = netProfitAfterLoan;
+      prevDisbursed = cumDisbUpToYear;
+      prevCumCap = cumCapUpToYear;
     }
     return rows;
   }

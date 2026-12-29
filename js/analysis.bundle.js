@@ -1008,10 +1008,13 @@
       });
     }
     const sorted = Array.from(mapByYm.values()).sort((a, b) => a.ym < b.ym ? -1 : 1);
-    return sorted.map((item, idx) => {
+    return sorted.map((item) => {
       const prevYearYm = `${item.year - 1}-${String(item.month).padStart(2, "0")}`;
       const prevY = mapByYm.get(prevYearYm);
-      const prevM = idx > 0 ? sorted[idx - 1] : null;
+      const prevMonthY = item.month === 1 ? item.year - 1 : item.year;
+      const prevMonthM = item.month === 1 ? 12 : item.month - 1;
+      const prevMonthYm = `${prevMonthY}-${String(prevMonthM).padStart(2, "0")}`;
+      const prevM = mapByYm.get(prevMonthYm);
       const yoyPct = prevY && prevY.rawRevenue > 0 ? (item.rawRevenue - prevY.rawRevenue) / prevY.rawRevenue * 100 : null;
       const momPct = prevM && prevM.rawRevenue > 0 ? (item.rawRevenue - prevM.rawRevenue) / prevM.rawRevenue * 100 : null;
       return {
@@ -2050,12 +2053,21 @@
     融券買進: 3,
     配息: 4
   };
+  var PRICE_TX_TYPES = /* @__PURE__ */ new Set(["買進", "賣出", "融資買進", "融資賣出", "融券賣出", "融券買進"]);
   var DEFAULT_MARGIN_RATE_PCT = 6.45;
   var DEFAULT_SHORT_RATE_PCT = 0.2;
   function parseISODays(iso) {
     const parts = String(iso || "").split("-").map(Number);
     if (parts.length !== 3 || parts.some(isNaN)) return null;
     return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 864e5);
+  }
+  function calcTwFee(gross, disc, minF) {
+    const feeBefore = gross * 1425e-6;
+    const fee = gross > 0 ? Math.max(Math.floor(feeBefore * disc + 1e-9), minF) : 0;
+    return { feeBefore, fee };
+  }
+  function calcTwTax(gross, taxRate) {
+    return gross > 0 ? Math.floor(gross * taxRate + 1e-9) : 0;
   }
   function sortTransactionsChronological(txs) {
     return [...txs || []].sort((a, b) => {
@@ -2073,10 +2085,11 @@
       spotShares: 0,
       spotCostBasis: 0,
       spotLots: [],
-      // 融資池
+      // 融資池（marginCostLots 僅供 FIFO 成本基礎計算；marginLots 獨立按先進先出追蹤融資動用本金、天數與利率，不受成本法切換影響）
       marginShares: 0,
       marginFullCost: 0,
       marginLoanBalance: 0,
+      marginCostLots: [],
       marginLots: [],
       // 融券池
       shortShares: 0,
@@ -2088,40 +2101,67 @@
       totalDividends: 0,
       totalBuyCost: 0,
       totalSellProceeds: 0,
-      lastPrice: 0
+      lastPrice: 0,
+      // 追蹤該標的最近一次成交紀錄使用之手續費折數與最低手續費（供未實現預估稅費動態沿用）
+      lastFeeDiscount: null,
+      lastMinFee: null
     };
-    function consumeMarginLotsFifo(qty) {
+    function consumeMarginCostLotsFifo(qty) {
       let rem = qty;
       let soldFullCost = 0;
-      let autoLoan = 0;
-      while (rem > 1e-8 && state2.marginLots.length > 0) {
-        const head = state2.marginLots[0];
+      while (rem > 1e-8 && state2.marginCostLots.length > 0) {
+        const head = state2.marginCostLots[0];
         const take = Math.min(rem, head.shares);
-        const frac = head.shares > 0 ? take / head.shares : 0;
         soldFullCost += take * head.unitFullCost;
-        autoLoan += head.loan * frac;
         head.shares -= take;
-        head.loan -= head.loan * frac;
         rem -= take;
-        if (head.shares <= 1e-8) state2.marginLots.shift();
+        if (head.shares <= 1e-8) state2.marginCostLots.shift();
       }
-      return { soldFullCost, autoLoan };
+      return soldFullCost;
     }
-    function scaleDownMarginLotsProRata(soldShares, prevShares, repaidLoan) {
-      if (prevShares <= 0 || state2.marginLots.length === 0) return;
-      const remainRatio = Math.max(0, (prevShares - soldShares) / prevShares);
-      const totalLoanBefore = state2.marginLots.reduce((s, l) => s + l.loan, 0);
-      const targetLoanAfter = Math.max(0, state2.marginLoanBalance - repaidLoan);
-      const loanScale = totalLoanBefore > 0 ? targetLoanAfter / totalLoanBefore : 0;
-      state2.marginLots = state2.marginLots.map((l) => ({
-        ...l,
-        shares: l.shares * remainRatio,
-        loan: l.loan * loanScale
-      })).filter((l) => l.shares > 1e-8);
+    function previewMarginLoanFifoByShares(qty) {
+      let rem = Math.max(0, Number(qty) || 0);
+      let autoLoan = 0;
+      for (const lot of state2.marginLots) {
+        if (rem <= 1e-8) break;
+        if (lot.shares <= 1e-8) continue;
+        const take = Math.min(rem, lot.shares);
+        autoLoan += lot.loan * (take / lot.shares);
+        rem -= take;
+      }
+      return autoLoan;
+    }
+    function applyMarginLoanRepaymentFifo(sharesToConsume, repaidLoan, closingAll) {
+      if (closingAll) {
+        state2.marginLots = [];
+        return;
+      }
+      let remShares = Math.max(0, Number(sharesToConsume) || 0);
+      if (remShares > 1e-8) {
+        for (const lot of state2.marginLots) {
+          if (remShares <= 1e-8) break;
+          if (lot.shares <= 1e-8) continue;
+          const take = Math.min(remShares, lot.shares);
+          lot.shares = Math.max(0, lot.shares - take);
+          remShares -= take;
+        }
+      }
+      let remLoan = Math.max(0, Number(repaidLoan) || 0);
+      if (remLoan > 1e-8) {
+        for (const lot of state2.marginLots) {
+          if (remLoan <= 1e-8) break;
+          if (lot.loan <= 1e-8) continue;
+          const pay = Math.min(remLoan, lot.loan);
+          lot.loan = Math.max(0, lot.loan - pay);
+          remLoan -= pay;
+        }
+      }
+      state2.marginLots = state2.marginLots.filter((l) => l.shares > 1e-8 || l.loan > 1e-6);
     }
     function applyTx(tx) {
       if (!tx) return { cashflowDelta: 0, realizedDelta: 0 };
       const cf = Number(tx.netCashflow) || 0;
+      let effectiveCf = cf;
       const txShares = Number(tx.shares) || 0;
       const txPrice = Number(tx.price) || 0;
       const txFee = Number(tx.fee) || 0;
@@ -2129,6 +2169,16 @@
       const txBorrowFee = Number(tx.borrowFee) || 0;
       const prevRealized = state2.realizedTradePnl;
       const prevDiv = state2.totalDividends;
+      if (PRICE_TX_TYPES.has(tx.type)) {
+        if (tx.discount !== void 0 && tx.discount !== null && tx.discount !== "") {
+          const dVal = Number(tx.discount);
+          if (Number.isFinite(dVal) && dVal > 0) state2.lastFeeDiscount = dVal;
+        }
+        if (tx.minFee !== void 0 && tx.minFee !== null && tx.minFee !== "") {
+          const mVal = Number(tx.minFee);
+          if (Number.isFinite(mVal) && mVal >= 0) state2.lastMinFee = mVal;
+        }
+      }
       if (tx.type === "買進") {
         const cost = Math.abs(cf);
         state2.totalBuyCost += cost;
@@ -2175,13 +2225,17 @@
         const loan = hasExplicitLoan ? Number(tx.marginLoan) : Math.max(0, txPrice * txShares + txFee - outCash);
         const fullCost = outCash + loan;
         const rate = Number(tx.marginRate) > 0 ? Number(tx.marginRate) : DEFAULT_MARGIN_RATE_PCT;
+        const unitFullCost = txShares > 0 ? fullCost / txShares : 0;
         state2.totalBuyCost += outCash;
         state2.marginShares += txShares;
         state2.marginFullCost += fullCost;
         state2.marginLoanBalance += loan;
+        if (costMethod === "fifo") {
+          state2.marginCostLots.push({ shares: txShares, unitFullCost });
+        }
         state2.marginLots.push({
           shares: txShares,
-          unitFullCost: txShares > 0 ? fullCost / txShares : 0,
+          unitFullCost,
           loan,
           date: tx.date || "",
           rate
@@ -2191,41 +2245,36 @@
         const prevShares = state2.marginShares;
         const soldShares = Math.min(txShares, prevShares);
         let soldFullCost = 0;
-        let autoLoan = 0;
         if (costMethod === "fifo") {
-          const res = consumeMarginLotsFifo(txShares);
-          soldFullCost = res.soldFullCost;
-          autoLoan = res.autoLoan;
+          soldFullCost = consumeMarginCostLotsFifo(txShares);
         } else {
           const avgFull = prevShares > 0 ? state2.marginFullCost / prevShares : 0;
-          const avgLoan = prevShares > 0 ? state2.marginLoanBalance / prevShares : 0;
           soldFullCost = avgFull * soldShares;
-          autoLoan = avgLoan * soldShares;
         }
+        const autoLoan = previewMarginLoanFifoByShares(soldShares);
         const nextSharesRaw = Math.max(0, prevShares - txShares);
         const closingAll = nextSharesRaw < 1e-6;
         const hasExplicitLoan = tx.marginLoan !== void 0 && tx.marginLoan !== null && tx.marginLoan !== "" && Number(tx.marginLoan) > 0;
-        let repaidLoan = closingAll ? state2.marginLoanBalance : hasExplicitLoan ? Math.min(state2.marginLoanBalance, Number(tx.marginLoan)) : Math.min(state2.marginLoanBalance, autoLoan);
-        if (costMethod !== "fifo" && !closingAll) {
-          scaleDownMarginLotsProRata(soldShares, prevShares, repaidLoan);
-        } else if (costMethod === "fifo" && !closingAll && hasExplicitLoan) {
-          const remainingLotLoan = state2.marginLots.reduce((s, l) => s + l.loan, 0);
-          const targetLoan = Math.max(0, state2.marginLoanBalance - repaidLoan);
-          if (remainingLotLoan > 0) {
-            const factor = targetLoan / remainingLotLoan;
-            state2.marginLots.forEach((l) => {
-              l.loan *= factor;
-            });
+        const declaredLoan = hasExplicitLoan ? Number(tx.marginLoan) : 0;
+        const repaidLoan = closingAll ? state2.marginLoanBalance : hasExplicitLoan ? Math.min(state2.marginLoanBalance, declaredLoan) : Math.min(state2.marginLoanBalance, autoLoan);
+        if (!hasExplicitLoan && repaidLoan > 0 && txPrice * txShares > 0) {
+          const grossNetBeforeLoan = txPrice * txShares - txFee - txTax - Math.max(0, Number(tx.interest) || 0);
+          if (cf > grossNetBeforeLoan - repaidLoan * 0.5) {
+            effectiveCf = cf - repaidLoan;
           }
+        } else if (hasExplicitLoan && closingAll && Math.abs(repaidLoan - declaredLoan) > 1e-6) {
+          effectiveCf = cf - (repaidLoan - declaredLoan);
         }
-        state2.totalSellProceeds += cf;
-        state2.realizedTradePnl += cf + repaidLoan - soldFullCost;
+        applyMarginLoanRepaymentFifo(soldShares, repaidLoan, closingAll);
+        state2.totalSellProceeds += effectiveCf;
+        state2.realizedTradePnl += effectiveCf + repaidLoan - soldFullCost;
         state2.marginFullCost = Math.max(0, state2.marginFullCost - soldFullCost);
         state2.marginLoanBalance = Math.max(0, state2.marginLoanBalance - repaidLoan);
         state2.marginShares = closingAll ? 0 : nextSharesRaw;
         if (closingAll) {
           state2.marginFullCost = 0;
           state2.marginLoanBalance = 0;
+          state2.marginCostLots = [];
           state2.marginLots = [];
         }
         if (txPrice > 0) state2.lastPrice = txPrice;
@@ -2233,38 +2282,42 @@
         const outCash = Math.abs(cf);
         state2.totalBuyCost += outCash;
         const prevShares = state2.marginShares;
-        const moveShares = txShares > 0 ? Math.min(txShares, prevShares) : prevShares;
-        const closingAll = prevShares > 0 && Math.abs(prevShares - moveShares) < 1e-6;
+        const prevLoan = state2.marginLoanBalance;
         const hasExplicitLoan = tx.marginLoan !== void 0 && tx.marginLoan !== null && tx.marginLoan !== "" && Number(tx.marginLoan) > 0;
-        const ratioLoan = prevShares > 0 ? state2.marginLoanBalance * (moveShares / prevShares) : state2.marginLoanBalance;
-        const repaidLoan = closingAll ? state2.marginLoanBalance : hasExplicitLoan ? Math.min(state2.marginLoanBalance, Number(tx.marginLoan)) : Math.min(state2.marginLoanBalance, ratioLoan);
+        const explicitLoanVal = hasExplicitLoan ? Number(tx.marginLoan) : 0;
+        const isPartialPrincipalOnly = txShares <= 0 && hasExplicitLoan && explicitLoanVal < prevLoan - 1e-6;
+        const moveShares = isPartialPrincipalOnly ? 0 : txShares > 0 ? Math.min(txShares, prevShares) : prevShares;
+        const autoLoanForMove = moveShares > 0 ? previewMarginLoanFifoByShares(moveShares) : prevLoan;
+        const rawRepaidLoan = hasExplicitLoan ? Math.min(prevLoan, explicitLoanVal) : Math.min(prevLoan, autoLoanForMove);
+        const loanCleared = prevLoan - rawRepaidLoan <= 1e-6;
+        const effectiveMoveShares = loanCleared && prevShares > 0 ? prevShares : moveShares;
+        const closingAll = prevShares > 0 && (loanCleared || Math.abs(prevShares - effectiveMoveShares) < 1e-6);
+        const repaidLoan = closingAll ? prevLoan : rawRepaidLoan;
         let movedFullCost = 0;
-        if (moveShares > 0) {
+        if (effectiveMoveShares > 0) {
           if (costMethod === "fifo") {
-            const res = consumeMarginLotsFifo(moveShares);
-            movedFullCost = res.soldFullCost;
+            movedFullCost = consumeMarginCostLotsFifo(effectiveMoveShares);
+            state2.spotLots.push({ shares: effectiveMoveShares, unitCost: movedFullCost / effectiveMoveShares });
           } else {
             const avgFull = prevShares > 0 ? state2.marginFullCost / prevShares : 0;
-            movedFullCost = avgFull * moveShares;
-            if (!closingAll) scaleDownMarginLotsProRata(moveShares, prevShares, repaidLoan);
-          }
-          if (costMethod === "fifo") {
-            state2.spotLots.push({ shares: moveShares, unitCost: moveShares > 0 ? movedFullCost / moveShares : 0 });
-          } else {
+            movedFullCost = avgFull * effectiveMoveShares;
             state2.spotCostBasis += movedFullCost;
           }
-          state2.spotShares += moveShares;
+          state2.spotShares += effectiveMoveShares;
           state2.marginFullCost = Math.max(0, state2.marginFullCost - movedFullCost);
-          state2.marginShares = closingAll ? 0 : Math.max(0, prevShares - moveShares);
+          state2.marginShares = closingAll ? 0 : Math.max(0, prevShares - effectiveMoveShares);
         }
-        state2.marginLoanBalance = Math.max(0, state2.marginLoanBalance - repaidLoan);
+        applyMarginLoanRepaymentFifo(effectiveMoveShares, repaidLoan, closingAll);
+        state2.marginLoanBalance = Math.max(0, prevLoan - repaidLoan);
         if (closingAll || state2.marginShares < 1e-6) {
           state2.marginShares = 0;
           state2.marginFullCost = 0;
           state2.marginLoanBalance = 0;
+          state2.marginCostLots = [];
           state2.marginLots = [];
         }
-        const interestPaid = Math.max(0, outCash - repaidLoan);
+        const hasExplicitInterest = tx.interest !== void 0 && tx.interest !== null && tx.interest !== "" && Number(tx.interest) >= 0;
+        const interestPaid = hasExplicitInterest ? Number(tx.interest) : Math.max(0, outCash - repaidLoan);
         state2.realizedTradePnl -= interestPaid;
       } else if (tx.type === "融券賣出") {
         const deposit = Math.abs(cf);
@@ -2314,8 +2367,15 @@
           releasedMargin = state2.shortMarginBalance;
           releasedCollateral = state2.shortCollateralBalance;
         }
-        state2.totalSellProceeds += cf;
-        state2.realizedTradePnl += cf - releasedMargin;
+        const hasExplicitShortMargin = tx.shortMargin !== void 0 && tx.shortMargin !== null && tx.shortMargin !== "" && Number(tx.shortMargin) > 0;
+        const hasExplicitShortColl = tx.shortCollateral !== void 0 && tx.shortCollateral !== null && tx.shortCollateral !== "" && Number(tx.shortCollateral) > 0;
+        if (!hasExplicitShortMargin && !hasExplicitShortColl && (releasedMargin > 0 || releasedCollateral > 0) && txPrice * txShares > 0) {
+          if (cf < -(txPrice * txShares) * 0.5) {
+            effectiveCf = cf + releasedMargin + releasedCollateral;
+          }
+        }
+        state2.totalSellProceeds += effectiveCf;
+        state2.realizedTradePnl += effectiveCf - releasedMargin;
         state2.shortMarginBalance = closingAll ? 0 : Math.max(0, state2.shortMarginBalance - releasedMargin);
         state2.shortCollateralBalance = closingAll ? 0 : Math.max(0, state2.shortCollateralBalance - releasedCollateral);
         state2.shortShares = closingAll ? 0 : nextSharesRaw;
@@ -2327,23 +2387,25 @@
           if (state2.spotShares > 0 && state2.marginShares > 0 && totalLong > 0) {
             const toMargin = Math.floor(txShares * (state2.marginShares / totalLong));
             const toSpot = txShares - toMargin;
-            if (costMethod === "fifo") {
-              if (toSpot > 0) {
-                const fSpot = (state2.spotShares + toSpot) / state2.spotShares;
-                state2.spotLots = state2.spotLots.map((l) => ({ shares: l.shares * fSpot, unitCost: l.unitCost / fSpot }));
+            if (costMethod === "fifo" && toSpot > 0) {
+              const fSpot = (state2.spotShares + toSpot) / state2.spotShares;
+              state2.spotLots = state2.spotLots.map((l) => ({ shares: l.shares * fSpot, unitCost: l.unitCost / fSpot }));
+            }
+            if (toMargin > 0) {
+              const fMargin = (state2.marginShares + toMargin) / state2.marginShares;
+              if (costMethod === "fifo") {
+                state2.marginCostLots = state2.marginCostLots.map((l) => ({ shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
               }
-              if (toMargin > 0) {
-                const fMargin = (state2.marginShares + toMargin) / state2.marginShares;
-                state2.marginLots = state2.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
-              }
+              state2.marginLots = state2.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             }
             state2.spotShares += toSpot;
             state2.marginShares += toMargin;
           } else if (state2.marginShares > 0 && state2.spotShares <= 0) {
+            const fMargin = (state2.marginShares + txShares) / state2.marginShares;
             if (costMethod === "fifo") {
-              const fMargin = (state2.marginShares + txShares) / state2.marginShares;
-              state2.marginLots = state2.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
+              state2.marginCostLots = state2.marginCostLots.map((l) => ({ shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             }
+            state2.marginLots = state2.marginLots.map((l) => ({ ...l, shares: l.shares * fMargin, unitFullCost: l.unitFullCost / fMargin }));
             state2.marginShares += txShares;
           } else {
             if (costMethod === "fifo") {
@@ -2362,14 +2424,14 @@
         state2.totalSellProceeds += cf;
       }
       return {
-        cashflowDelta: cf,
+        cashflowDelta: effectiveCf,
         realizedDelta: state2.realizedTradePnl - prevRealized + (state2.totalDividends - prevDiv)
       };
     }
     function finalize() {
       if (costMethod === "fifo") {
         state2.spotCostBasis = state2.spotLots.reduce((s, l) => s + l.shares * l.unitCost, 0);
-        state2.marginFullCost = state2.marginLots.reduce((s, l) => s + l.shares * l.unitFullCost, 0);
+        state2.marginFullCost = state2.marginCostLots.reduce((s, l) => s + l.shares * l.unitFullCost, 0);
       }
       state2.spotShares = Math.abs(state2.spotShares) < 1e-6 ? 0 : Math.round(state2.spotShares * 1e6) / 1e6;
       state2.marginShares = Math.abs(state2.marginShares) < 1e-6 ? 0 : Math.round(state2.marginShares * 1e6) / 1e6;
@@ -2378,6 +2440,7 @@
       if (state2.marginShares === 0) {
         state2.marginFullCost = 0;
         state2.marginLoanBalance = 0;
+        state2.marginCostLots = [];
         state2.marginLots = [];
       }
       if (state2.shortShares === 0) {
@@ -2401,8 +2464,13 @@
       }
       return Math.round(total);
     }
-    function estimateEquityAtPrice(price, isEtf, todayISO = null) {
+    function estimateEquityAtPrice(price, isEtf, todayISO = null, feeOpts = null) {
       const px = Number(price) || 0;
+      const optDisc = feeOpts && Number(feeOpts.discount) > 0 ? Number(feeOpts.discount) : null;
+      const optMinF = feeOpts && feeOpts.minFee !== void 0 && feeOpts.minFee !== null && feeOpts.minFee !== "" && Number(feeOpts.minFee) >= 0 ? Number(feeOpts.minFee) : null;
+      const effDisc = optDisc ?? (state2.lastFeeDiscount > 0 ? state2.lastFeeDiscount : 0.18);
+      const effMinFee = optMinF ?? (state2.lastMinFee !== null && state2.lastMinFee >= 0 ? state2.lastMinFee : 20);
+      const taxRate = isEtf ? 1e-3 : 3e-3;
       let spotGross = 0;
       let spotLiq = 0;
       let spotEstFeeBefore = 0;
@@ -2410,9 +2478,10 @@
       let spotEstTax = 0;
       if (state2.spotShares > 0 && px > 0) {
         spotGross = px * state2.spotShares;
-        spotEstFeeBefore = spotGross * 1425e-6;
-        spotEstFee = Math.max(spotEstFeeBefore * 0.18, 20);
-        spotEstTax = spotGross * (isEtf ? 1e-3 : 3e-3);
+        const sf = calcTwFee(spotGross, effDisc, effMinFee);
+        spotEstFeeBefore = sf.feeBefore;
+        spotEstFee = sf.fee;
+        spotEstTax = calcTwTax(spotGross, taxRate);
         spotLiq = spotGross - spotEstFee - spotEstTax;
       }
       let marginGross = 0;
@@ -2424,9 +2493,10 @@
       let marginNetEquity = 0;
       if (state2.marginShares > 0 && px > 0) {
         marginGross = px * state2.marginShares;
-        marginEstFeeBefore = marginGross * 1425e-6;
-        marginEstFee = Math.max(marginEstFeeBefore * 0.18, 20);
-        marginEstTax = marginGross * (isEtf ? 1e-3 : 3e-3);
+        const mf = calcTwFee(marginGross, effDisc, effMinFee);
+        marginEstFeeBefore = mf.feeBefore;
+        marginEstFee = mf.fee;
+        marginEstTax = calcTwTax(marginGross, taxRate);
         marginLiq = marginGross - marginEstFee - marginEstTax;
         marginAccruedInterest = todayISO ? calcAccruedMarginInterest(todayISO) : 0;
         marginNetEquity = marginLiq - state2.marginLoanBalance - marginAccruedInterest;
@@ -2437,7 +2507,7 @@
       let shortNetEquity = 0;
       if (state2.shortShares > 0 && px > 0) {
         shortGross = px * state2.shortShares;
-        shortEstBuyFee = Math.max(shortGross * 1425e-6 * 0.18, 20);
+        shortEstBuyFee = calcTwFee(shortGross, effDisc, effMinFee).fee;
         shortCoverCost = shortGross + shortEstBuyFee;
         shortNetEquity = state2.shortMarginBalance + state2.shortCollateralBalance - shortCoverCost;
       }
@@ -2445,6 +2515,8 @@
       const maintDenominator = state2.marginLoanBalance + state2.shortShares * px;
       const maintenanceRatio = px > 0 && maintDenominator > 0 ? maintNumerator / maintDenominator : null;
       return {
+        estFeeDiscount: effDisc,
+        estMinFee: effMinFee,
         estFeeBefore: spotEstFeeBefore + marginEstFeeBefore,
         estFee: spotEstFee + marginEstFee + shortEstBuyFee,
         estTax: spotEstTax + marginEstTax,
@@ -2721,16 +2793,21 @@
       if (diff >= 0) avgGain += diff;
       else avgLoss += Math.abs(diff);
     }
+    const toRsi = (gain, loss) => {
+      if (gain === 0 && loss === 0) return 50;
+      if (loss === 0) return 100;
+      return Math.round((100 - 100 / (1 + gain / loss)) * 100) / 100;
+    };
     avgGain /= period;
     avgLoss /= period;
-    out[period] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+    out[period] = toRsi(avgGain, avgLoss);
     for (let i = period + 1; i < n; i++) {
       const diff = closes[i] - closes[i - 1];
       const gain = diff > 0 ? diff : 0;
       const loss = diff < 0 ? Math.abs(diff) : 0;
       avgGain = (avgGain * (period - 1) + gain) / period;
       avgLoss = (avgLoss * (period - 1) + loss) / period;
-      out[i] = avgLoss === 0 ? 100 : Math.round((100 - 100 / (1 + avgGain / avgLoss)) * 100) / 100;
+      out[i] = toRsi(avgGain, avgLoss);
     }
     return out;
   }

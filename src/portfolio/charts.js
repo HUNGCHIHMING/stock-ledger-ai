@@ -112,8 +112,10 @@ export function createChartsManager(ctx) {
         dInfo.mode === 'prevCloseEst'
           ? '依即時昨收價估算 1 日變動'
           : `基準 ${dInfo.baseDate} (週${dInfo.baseWeekday})`;
-      const capNote = Math.abs(dInfo.capDelta || 0) >= 1
-        ? ` ｜ 扣除資金進出純變動 <span class="${pnlClass(dInfo.pureDiff)} font-semibold">${fmtSigned(dInfo.pureDiff)}</span>`
+      const hasCapDelta = Math.abs(dInfo.capDelta || 0) >= 1;
+      const dPrimary = hasCapDelta ? dInfo.pureDiff : dInfo.diff;
+      const capNote = hasCapDelta
+        ? ` ｜ 含資金進出總變動 <span class="${pnlClass(dInfo.diff)} font-semibold">${fmtSigned(dInfo.diff)}</span>（進出 ${fmtSigned(dInfo.capDelta)}）`
         : '';
       const snapNote = dInfo.mode === 'prevCloseEst' && dInfo.lastSnapDate
         ? ` ｜ 距上次快照(${dInfo.lastSnapDate.slice(5)}) <span class="${pnlClass(dInfo.lastSnapDiff)}">${fmtSigned(dInfo.lastSnapDiff)}</span>`
@@ -127,8 +129,8 @@ export function createChartsManager(ctx) {
             <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 font-mono">${escapeHtml(baseTag)}</span>
           </div>
           <div class="flex items-baseline gap-2.5 mt-1.5">
-            <span class="text-lg sm:text-xl font-bold tabular-nums ${pnlClass(dInfo.diff)}">${fmtSigned(dInfo.diff)}</span>
-            <span class="text-xs px-2 py-0.5 rounded-full border font-semibold tabular-nums ${badgeClsFor(dInfo.diff)}">${fmtPct(dInfo.pct, 2, true)}</span>
+            <span class="text-lg sm:text-xl font-bold tabular-nums ${pnlClass(dPrimary)}">${fmtSigned(dPrimary)}</span>
+            <span class="text-xs px-2 py-0.5 rounded-full border font-semibold tabular-nums ${badgeClsFor(dPrimary)}">${fmtPct(dInfo.pct, 2, true)}</span>
           </div>
           <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
             今日 $${fmtInt(dInfo.curNav)} vs ${dInfo.mode === 'prevCloseEst' ? '昨收估算' : '前收'} $${fmtInt(dInfo.baseNav)}${capNote}${snapNote}
@@ -146,8 +148,10 @@ export function createChartsManager(ctx) {
     let weeklyCardHtml = '';
     if (wInfo.available) {
       const wTag = `${wInfo.latestDate.slice(5)} (${wInfo.latestWeekday}) vs ${wInfo.prevDate.slice(5)} (${wInfo.prevWeekday})`;
-      const capNote = Math.abs(wInfo.capDelta || 0) >= 1
-        ? ` ｜ 扣除資金進出純變動 <span class="${pnlClass(wInfo.pureDiff)} font-semibold">${fmtSigned(wInfo.pureDiff)}</span>`
+      const hasWCapDelta = Math.abs(wInfo.capDelta || 0) >= 1;
+      const wPrimary = hasWCapDelta ? wInfo.pureDiff : wInfo.diff;
+      const capNote = hasWCapDelta
+        ? ` ｜ 含資金進出總變動 <span class="${pnlClass(wInfo.diff)} font-semibold">${fmtSigned(wInfo.diff)}</span>（進出 ${fmtSigned(wInfo.capDelta)}）`
         : '';
       const wtdNote = wInfo.wtdDiff !== null && wInfo.wtdDiff !== undefined
         ? ` ｜ 本週至今 <span class="${pnlClass(wInfo.wtdDiff)} font-semibold">${fmtSigned(wInfo.wtdDiff)}</span> (<span class="${pnlClass(wInfo.wtdPct)}">${fmtPct(wInfo.wtdPct, 2, true)}</span>)`
@@ -159,8 +163,8 @@ export function createChartsManager(ctx) {
             <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 font-mono">${escapeHtml(wTag)}${wInfo.isCurrentWeekLive ? ' (本週)' : ''}</span>
           </div>
           <div class="flex items-baseline gap-2.5 mt-1.5">
-            <span class="text-lg sm:text-xl font-bold tabular-nums ${pnlClass(wInfo.diff)}">${fmtSigned(wInfo.diff)}</span>
-            <span class="text-xs px-2 py-0.5 rounded-full border font-semibold tabular-nums ${badgeClsFor(wInfo.diff)}">${fmtPct(wInfo.pct, 2, true)}</span>
+            <span class="text-lg sm:text-xl font-bold tabular-nums ${pnlClass(wPrimary)}">${fmtSigned(wPrimary)}</span>
+            <span class="text-xs px-2 py-0.5 rounded-full border font-semibold tabular-nums ${badgeClsFor(wPrimary)}">${fmtPct(wInfo.pct, 2, true)}</span>
           </div>
           <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
             $${fmtInt(wInfo.latestNav)} vs $${fmtInt(wInfo.prevNav)}${capNote}${wtdNote}

@@ -9,6 +9,7 @@ import {
 import {
   todayLocalISO,
   calcTradeFees,
+  estimateMarginRepayFifo,
   getCumulativeCapitalIn,
   calcAnnualStats,
   calcLoanStateAtDate,
@@ -640,22 +641,17 @@ export function createTablesManager(ctx) {
 
     if (type === '融資賣出' || type === '現金償還') {
       if (m && m.marginShares > 0 && shares > 0) {
-        const frac = Math.min(1, shares / m.marginShares);
+        const est = estimateMarginRepayFifo(
+          m.marginLots,
+          shares,
+          date,
+          Number(rateEl.value) > 0 ? Number(rateEl.value) : null
+        );
         if (force || !loanEl.value) {
-          loanEl.value = Math.round(m.marginLoanBalance * frac);
+          loanEl.value = est.repaidLoan;
         }
         if (force || !intEl.value) {
-          const sellDays = parseISODays(date);
-          let estInt = 0;
-          if (sellDays !== null && Array.isArray(m.marginLots)) {
-            for (const lot of m.marginLots) {
-              const ld = parseISODays(lot.date);
-              if (ld === null || lot.loan <= 0) continue;
-              const held = Math.max(0, sellDays - ld);
-              estInt += lot.loan * frac * ((Number(rateEl.value) || lot.rate || DEFAULT_MARGIN_RATE_PCT) / 100) * (held / 365);
-            }
-          }
-          intEl.value = Math.round(estInt);
+          intEl.value = est.estimatedInterest;
         }
       }
     } else if (type === '融券買進') {
@@ -688,7 +684,8 @@ export function createTablesManager(ctx) {
     const price = parseFloat(document.getElementById('txPrice').value) || 0;
     const shares = parseFloat(document.getElementById('txShares').value) || 0;
     const discount = parseFloat(document.getElementById('txDiscount').value) || 0.18;
-    const minFee = parseFloat(document.getElementById('txMinFee').value) || 20;
+    const minFeeRaw = parseFloat(document.getElementById('txMinFee').value);
+    const minFee = Number.isFinite(minFeeRaw) && minFeeRaw >= 0 ? minFeeRaw : 20;
     const isDayTrade = type === '賣出' && document.getElementById('txIsDayTrade').checked;
     const dividend = parseFloat(document.getElementById('txDividend').value) || 0;
     const incomeTax = parseFloat(document.getElementById('txIncomeTax').value) || 0;
@@ -732,9 +729,9 @@ export function createTablesManager(ctx) {
       if (type === '融資買進') {
         hintEl.textContent = `自動試算融資 $${ctx.fmtInt(res.marginLoan)} 元（自備款 $${ctx.fmtInt(Math.max(0, price * shares - res.marginLoan))} + 手續費 $${ctx.fmtInt(res.fee)}）`;
       } else if (type === '融資賣出') {
-        hintEl.textContent = `償還融資本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（資賣稅率固定 ${category === 'ETF' ? '0.1%' : '0.3%'}，無當沖減半）`;
+        hintEl.textContent = `償還融資本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（利息依 FIFO 融資批次 × 動用天數÷365 試算，與 AVG／FIFO 成本法無關；指定沖銷批次請以券商對帳單為準，稅率固定 ${category === 'ETF' ? '0.1%' : '0.3%'}）`;
       } else if (type === '現金償還') {
-        hintEl.textContent = `現償本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}，對應股數將轉入現股倉`;
+        hintEl.textContent = `現償本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（利息依 FIFO 融資批次試算，與成本法無關；填股數則對應轉現股，股數為 0 且部分還款僅降融資負債）`;
       } else if (type === '融券賣出') {
         hintEl.textContent = `繳交保證金 $${ctx.fmtInt(res.shortMargin)}｜鎖定擔保品 $${ctx.fmtInt(res.shortCollateral)}（已扣借券費 $${ctx.fmtInt(res.borrowFee)}）`;
       } else if (type === '融券買進') {
@@ -1099,7 +1096,8 @@ export function createTablesManager(ctx) {
       }
 
       const discount = parseFloat(document.getElementById('txDiscount').value) || 0.18;
-      const minFee = parseFloat(document.getElementById('txMinFee').value) || 20;
+      const minFeeRaw = parseFloat(document.getElementById('txMinFee').value);
+      const minFee = Number.isFinite(minFeeRaw) && minFeeRaw >= 0 ? minFeeRaw : 20;
       const loanRaw = document.getElementById('txMarginLoan')?.value;
       const smRaw = document.getElementById('txShortMargin')?.value;
       const scRaw = document.getElementById('txShortCollateral')?.value;
@@ -1138,6 +1136,7 @@ export function createTablesManager(ctx) {
         price: safePrice,
         shares,
         discount,
+        minFee,
         feeBefore: parseFloat(document.getElementById('txFeeBefore').value) || 0,
         fee: parseFloat(document.getElementById('txFee').value) || 0,
         tax: parseFloat(document.getElementById('txTax').value) || 0,

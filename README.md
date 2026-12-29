@@ -8,13 +8,13 @@
 **沒有伺服器、不用註冊帳號**，所有資料與金鑰都只存在你自己的電腦裡，並用主密碼加密保護。
 
 <p>
-  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.0.0-2563eb?style=flat-square" /></a>
+  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.0.1-2563eb?style=flat-square" /></a>
   <a href="LICENSE"><img alt="授權" src="https://img.shields.io/badge/授權-Apache--2.0-16a34a?style=flat-square" /></a>
   <a href="#快速開始"><img alt="安裝" src="https://img.shields.io/badge/安裝-免安裝%20雙擊即用-f59e0b?style=flat-square" /></a>
   <a href="#資料安全嗎"><img alt="隱私" src="https://img.shields.io/badge/隱私-資料只留本機-7c3aed?style=flat-square" /></a>
 </p>
 
-[開發初衷](#-開發初衷) · [核心功能](#-核心功能) · [頁面導覽](#-主要頁面) · [AI 三種用法](#-ai-看盤有三種用法) · [快速開始](#-快速開始) · [備份與匯出](#-備份匯出與更新) · [常見問題](#-常見問題)
+[開發初衷](#-開發初衷) · [核心功能](#-核心功能) · [頁面導覽](#-主要頁面) · [AI 三種用法](#-ai-看盤有三種用法) · [快速開始](#-快速開始) · [備份與匯出](#-備份匯出與更新) · [信任邊界](#-信任邊界與已知限制) · [常見問題](#-常見問題)
 
 <br />
 
@@ -150,6 +150,16 @@ flowchart LR
 2. 前往 [GitHub Releases 最新版頁面](https://github.com/HUNGCHIHMING/stock-ledger-ai/releases/latest) 下載新版壓縮檔，解壓後打開裡面的 `stock-ledger-ai` 資料夾，**全選裡面的檔案覆蓋原本的資料夾**（注意不要變成多一層 `stock-ledger-ai/stock-ledger-ai/`），原本電腦裡的資料就會直接保留。
 
 </details>
+
+---
+
+## 🛡️ 信任邊界與已知限制
+
+| 面向 | 系統口徑與已知限制 | 使用與核對責任 |
+| :--- | :--- | :--- |
+| **帳務與計算邊界** | 融資應計利息統一依「先進先出（FIFO）批次 × 實際動用本金 × 天數 ÷ 365」估算，**不隨 AVG／FIFO 成本法切換而變動**；除權息推算與還原圖表為公開資料試算，無法自動覆蓋所有減資、分割、券商指定沖銷批次或 T+2 交割計息差。 | 若多筆融資指定沖銷特定批次、跨年利率變動，或遇除權息／減資／股票分割，請以券商對帳單與股利通知書為準人工核對。 |
+| **備份與資安責任** | 純本機零上傳加密（PBKDF2-SHA256 + AES-256-GCM），無伺服器可協助找回密碼。**Chrome / Edge / Brave** 支援自動覆寫 `.vault.enc`；**Safari / Firefox** 改採手動一鍵下載 `.vault.enc`（加密強度一致）。 | **主密碼**、**緊急救援金鑰（`TWST-...`）**與 **`.vault.enc`** 由使用者自行保存，三者皆遺失無法復原；明文匯出檔請避免公開上傳。 |
+| **AI 分析定位** | 免金鑰快速診斷、網頁 AI 貼回與自備金鑰雲端／Ollama 分析皆為輔助整理，可能含行情時間差或模型推論誤差。 | 僅供研究整理與覆盤參考，**不構成投資建議、買賣邀約或漲跌預測**；投資風險由使用者自行承擔。 |
 
 ---
 

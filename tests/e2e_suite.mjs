@@ -524,7 +524,7 @@ try {
     assert(entryCheck.href.includes('index.html'), 'First open must stay on index.html without auto-redirect');
     assert.strictEqual(entryCheck.title, '台股資產日誌 · AI 分析', 'index.html title must be updated');
     assert.strictEqual(entryCheck.hasLogoSvg, true, 'index.html must show inline brand SVG logo');
-    assert(entryCheck.footerVer.includes('v1.0.0') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
+    assert(entryCheck.footerVer.includes('v1.0.1') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
     assert.strictEqual(entryCheck.footerLinkHref, 'guide.html#guideInfoFooter', 'index.html footer link must jump straight to #guideInfoFooter');
     assert.strictEqual(entryCheck.hasGridHint, false, 'index.html must not render removed #entryGridHint');
     assert.strictEqual(entryCheck.panelGuideLinks, 0, 'index.html vault panel must not render redundant guide link');
@@ -570,7 +570,7 @@ try {
     assert.strictEqual(guideCheck.backText, '← 首頁', 'guide.html back button must say ← 首頁');
     assert.strictEqual(guideCheck.hasCompleteBtn, false, 'guide.html must not render removed bottom CTA button');
     assert.strictEqual(guideCheck.hasTopBadges, false, 'guide.html must not render removed top badge row');
-    assert.strictEqual(guideCheck.footerVersion, 'v1.0.0', 'guide.html footer must show version v1.0.0');
+    assert.strictEqual(guideCheck.footerVersion, 'v1.0.1', 'guide.html footer must show version v1.0.1');
     assert(/\d{4}-\d{2}-\d{2}/.test(guideCheck.footerBuild || ''), 'guide.html footer must show build date');
     assert(!guideCheck.footerText.includes('THIRD_PARTY_LICENSES.md'), 'guide.html must not show THIRD_PARTY_LICENSES.md hint');
     assert(guideCheck.licenseGridText.includes('Apache License 2.0'), 'guide.html license card must show Apache License 2.0');
