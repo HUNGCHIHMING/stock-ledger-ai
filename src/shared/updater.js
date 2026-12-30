@@ -242,6 +242,27 @@ export async function checkForUpdates({
   const cache = rawCache && rawCache.repo === repoKey ? rawCache : null;
   const fallbackReleasesUrl = `https://github.com/${owner}/${repo}/releases`;
 
+  if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) {
+    return {
+      status: 'up-to-date',
+      hasUpdate: false,
+      isSkipped: false,
+      isDemo: true,
+      fromCache: true,
+      currentVersion: String(currentVersion || ''),
+      latestVersion: String(currentVersion || ''),
+      htmlUrl: fallbackReleasesUrl,
+      downloadUrl: '',
+      assetName: '',
+      publishedAt: '',
+      notes: '',
+      skippedVersion: '',
+      checkedAt: now,
+      etag: '',
+      error: '',
+    };
+  }
+
   if (!force && cache && isUpdateCacheFresh(cache, now, ttlMs)) {
     return buildResultFromCache(cache, currentVersion, owner, repo, true);
   }

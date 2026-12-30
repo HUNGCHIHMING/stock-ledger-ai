@@ -54,6 +54,16 @@
             class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
             🔄 重抓行情
           </button>
+
+          <button id="btnToggleGuideMode" type="button" aria-pressed="false" title="開啟後各指標旁會出現 ⓘ，點開即顯示代入真實數字的算式"
+            class="guide-toggle-btn">
+            ⓘ 引導
+          </button>
+
+          <button id="btnStartPageTour" type="button" title="啟動互動聚光燈導覽，逐一介紹本頁核心功能"
+            class="guide-toggle-btn">
+            🎯 導覽
+          </button>
         </div>
       </div>
 
@@ -104,10 +114,10 @@
             <button type="button" data-range="10Y" class="range-btn px-2.5 py-1 rounded-md transition">10Y</button>
             <button type="button" data-range="ALL" class="range-btn px-2.5 py-1 rounded-md transition">全部</button>
           </div>
-          <!-- 復權口徑切換 -->
+          <!-- 還原權息口徑切換 -->
           <div class="inline-flex rounded-lg p-0.5 bg-slate-900 border border-slate-700" role="group" aria-label="股價還原切換">
             <button type="button" data-price-mode="raw" class="price-mode-btn px-2.5 py-1 rounded-md transition">未還原</button>
-            <button type="button" data-price-mode="adj" class="price-mode-btn px-2.5 py-1 rounded-md transition" title="以免費除權息／減資／分割事件表計算前復權（Yahoo 備援採 adjClose）">還原</button>
+            <button type="button" data-price-mode="adj" class="price-mode-btn px-2.5 py-1 rounded-md transition" title="以免費除權息／減資／分割事件表計算前還原（Yahoo 備援採 adjClose）">還原</button>
           </div>
         </div>
 
@@ -138,7 +148,7 @@
         <button id="btnStopStockSync" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 transition">停止同步</button>
       </div>
 
-      <!-- 指標數據摘要列（十字游標或最新一根） -->
+      <!-- 指標資料摘要列（十字游標或最新一根） -->
       <div id="chartCrosshairBar" class="text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1 px-1"></div>
 
       <!-- 主 K 線容器 -->
@@ -198,7 +208,7 @@
         <div id="panel-tech" class="tab-content space-y-5 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-sm sm:text-base font-bold">AI 技術面多空評估與進出場策劃</h2>
+              <h2 class="text-sm sm:text-base font-bold flex items-center gap-1.5">AI 技術面多空評估與進出場策劃 <button type="button" class="tw-guide-badge" data-guide-badge="tech-local-diag" aria-label="查看本機快速診斷計分說明">i</button></h2>
               <p class="text-slate-400 mt-0.5">彙整近 60 日 K 線、MA/MACD/KD/RSI 精算值、三大法人買賣張數與技術訊號，回傳結構化進出場計畫</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -211,7 +221,7 @@
               </button>
               <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
                 <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
-                <span>🌐 聯網搜尋</span>
+                <span>🌐 連網搜尋</span>
               </label>
               <button id="btnRunTechAi" type="button" class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">
                 🤖 執行 AI 買賣決策分析
@@ -222,7 +232,7 @@
           <details id="techLocalMethodDetails" class="rounded-xl border border-slate-800 bg-slate-900/45 px-3.5 py-2 text-[11px] text-slate-300">
             <summary class="cursor-pointer font-semibold text-emerald-300 select-none">ⓘ 本機快速診斷如何計算與產生？（純前端規則引擎，免 API Key）▾</summary>
             <div class="mt-2 space-y-1 text-slate-400 leading-relaxed">
-              <div>• <strong class="text-slate-200">計分方式（基準 50 分 → 0～100 分）</strong>：由前端直接讀取 K 線與籌碼計算，不經任何外部 LLM。依 <span class="text-slate-200">20/60MA 位階、均線排列、MACD/KD/RSI14、量能比×漲跌結構、三大法人近 5 日淨買賣佔成交量比重、本地技術訊號</span> 逐項加減分（結果會列出逐條明細）。</div>
+              <div>• <strong class="text-slate-200">計分方式（基準 50 分 → 0～100 分）</strong>：由前端直接讀取 K 線與籌碼計算，不經任何外部 LLM。依 <span class="text-slate-200">20/60MA 位階、均線排列、MACD/KD/RSI14、量能比×漲跌結構、三大法人近 5 日淨買賣佔成交量比重、本機技術訊號</span> 逐項加減分（結果會列出逐條明細）。</div>
               <div>• <strong class="text-slate-200">價位推算</strong>：以近 14 日平均真實波幅 <span class="text-slate-200">ATR(14)</span>、月線／10MA 與近 20/60 日高低點自動計算「拉回低接區間、突破加碼價、分批停利與紀律停損價」，並同步支援一鍵畫線與右側 3 批部位試算。</div>
             </div>
           </details>
@@ -388,7 +398,7 @@
               <button id="btnFinGeminiWeb" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white">💬 免費網頁 AI 對話（可拖 PDF）</button>
               <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
                 <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
-                <span>🌐 聯網搜尋</span>
+                <span>🌐 連網搜尋</span>
               </label>
               <label id="finClaudeCacheWrap" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-amber-500/40 text-[11px] text-amber-300 cursor-pointer select-none" title="對同一份財報／PDF 進行多輪追問時開啟，可省最高 90% input 費；若只問一次可取消勾選">
                 <input id="chkFinPromptCache" type="checkbox" checked class="rounded text-amber-500" />
@@ -457,7 +467,7 @@
               <button id="btnOutlookGeminiWeb" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white">💬 免費網頁 AI 對話</button>
               <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
                 <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
-                <span>🌐 聯網搜尋</span>
+                <span>🌐 連網搜尋</span>
               </label>
               <button id="btnRunOutlookAi" type="button" class="px-3 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white">🤖 AI 生成／更新基本面展望</button>
               <button id="btnImportBridgeNote" type="button" class="hidden px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">↳ 匯入帳務系統舊筆記</button>
@@ -688,7 +698,7 @@
                 <button id="btnMarketGeminiWeb" type="button" class="px-3 py-2 rounded-lg font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-sm transition">💬 免費網頁 AI 對話</button>
                 <label class="js-gemini-search-wrap hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-sky-500/40 text-[11px] text-sky-300 cursor-pointer select-none" title="開啟後 Gemini API 將即時執行 Google 搜尋並附上引用連結">
                   <input type="checkbox" class="js-gemini-search-chk rounded text-sky-500" />
-                  <span>🌐 聯網搜尋</span>
+                  <span>🌐 連網搜尋</span>
                 </label>
                 <button id="btnRunMarketAi" type="button" class="px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">🤖 執行 AI 大盤分析</button>
                 <button id="btnApplyMktLinesToChart" type="button" class="px-3 py-2 rounded-lg font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 transition">📌 繪製支撐壓力線到圖表</button>
@@ -772,7 +782,7 @@
       <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
         <div>
           <h3 id="geminiWebModalTitle" class="text-base font-bold text-slate-100">💬 免費網頁 AI 對話（Gemini / ChatGPT / Claude）</h3>
-          <p id="geminiWebModalSub" class="text-[11px] text-slate-400 mt-0.5">複製整理好的數據到 Gemini、ChatGPT 或 Claude 免費網頁版，貼回結果將分別儲存並自動繪製價位與表格</p>
+          <p id="geminiWebModalSub" class="text-[11px] text-slate-400 mt-0.5">複製整理好的資料到 Gemini、ChatGPT 或 Claude 免費網頁版，貼回結果將分別儲存並自動繪製價位與表格</p>
         </div>
         <button id="btnCloseGeminiWebModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">✕</button>
       </div>
@@ -789,7 +799,7 @@
 
         <div class="rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="font-bold text-slate-200">步驟 1｜複製系統已整理好的數據提問</div>
+            <div class="font-bold text-slate-200">步驟 1｜複製系統已整理好的資料提問</div>
             <div class="flex items-center gap-2">
               <span id="geminiWebCopyStatus" class="text-[11px] text-emerald-400"></span>
               <button id="btnGeminiWebCopyPrompt" type="button" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold text-slate-100">📋 複製完整提問</button>
@@ -819,7 +829,7 @@
               </a>
             </div>
           </div>
-          <div id="geminiWebPdfTip" class="hidden text-[11px] text-sky-300">💡 在 Gemini、ChatGPT 或 Claude 網頁版輸入框可直接拖入財報／法說會 PDF 檔案一起分析，不受免費 API 額度限制！</div>
+          <div id="geminiWebPdfTip" class="hidden text-[11px] text-sky-300">💡 在 Gemini、ChatGPT 或 Claude 網頁版輸入欄可直接拖入財報／法說會 PDF 檔案一起分析，不受免費 API 額度限制！</div>
         </div>
 
         <div class="rounded-xl border border-slate-800 bg-slate-900/55 p-3.5 space-y-2">
@@ -853,7 +863,7 @@
 
   <footer class="app-shell-container mx-auto px-4 sm:px-6 pb-8 pt-2">
     <p class="text-[11px] text-slate-500 text-center leading-relaxed border-t border-slate-800/70 pt-3">
-      本頁面數據、技術指標與 AI 診斷僅供個人研究參考，不構成證券投資顧問建議或買賣邀約，投資人應獨立判斷並自負風險。
+      本頁面資料、技術指標與 AI 診斷僅供個人研究參考，不構成證券投資顧問建議或買賣邀約，投資人應獨立判斷並自負風險。
     </p>
   </footer>
 

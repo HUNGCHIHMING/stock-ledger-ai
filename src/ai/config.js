@@ -180,15 +180,18 @@ export function getEffectiveConfig() {
 export function saveConfig(cfg) {
   try {
     const v = getVault();
+    const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const prov = cfg.provider || 'gemini';
     const sessionOnly = Boolean(cfg.sessionOnlyKeys);
-    const keysObj = {
-      gemini: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.gemini) ?? (prov === 'gemini' ? cfg.apiKey : '') ?? ''),
-      claude: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.claude) ?? (prov === 'claude' ? cfg.apiKey : '') ?? ''),
-      openai: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.openai) ?? (prov === 'openai' ? cfg.apiKey : '') ?? ''),
-    };
-    const activeKey = prov === 'ollama' ? '' : keysObj[prov] || '';
-    const fmTok = sanitizeApiKey(cfg.finmindToken || '');
+    const keysObj = isDemo
+      ? { gemini: '', claude: '', openai: '' }
+      : {
+          gemini: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.gemini) ?? (prov === 'gemini' ? cfg.apiKey : '') ?? ''),
+          claude: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.claude) ?? (prov === 'claude' ? cfg.apiKey : '') ?? ''),
+          openai: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.openai) ?? (prov === 'openai' ? cfg.apiKey : '') ?? ''),
+        };
+    const activeKey = isDemo || prov === 'ollama' ? '' : keysObj[prov] || '';
+    const fmTok = isDemo ? '' : sanitizeApiKey(cfg.finmindToken || '');
     const groundFlag = Boolean(cfg.geminiSearchGrounding);
 
     if (sessionOnly && v) {

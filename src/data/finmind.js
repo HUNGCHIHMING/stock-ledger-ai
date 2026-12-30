@@ -147,7 +147,7 @@ export function computeAdjustedCandles(candles, events = []) {
     0
   );
 
-  // Yahoo 備援路徑：無 FinMind 事件表但具備 adjClose 欄位時，依最新收盤價等比正規化（前復權）
+  // Yahoo 備援路徑：無 FinMind 事件表但具備 adjClose 欄位時，依最新收盤價等比正規化（前還原）
   if (
     !hasEvents &&
     last &&
@@ -767,6 +767,10 @@ function saveCache(cacheObj) {
 export async function fetchStockAdjustmentEvents(code, opts = {}) {
   const cleanCode = String(code || '').trim().toUpperCase();
   if (!cleanCode) return { events: [], warnings: [], fromCache: false };
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return { events: demo.getStockAdjustmentEvents(cleanCode), warnings: [], fromCache: true };
+  }
   const today = todayLocalISO();
   const token = String(opts.finmindToken || '').trim();
   const force = Boolean(opts.force);
@@ -805,6 +809,16 @@ export async function fetchStockAdjustmentEvents(code, opts = {}) {
 }
 
 export async function fetchStockHistoryBackfill(code, currentCandles, targetStart, opts = {}) {
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return {
+      candles: Array.isArray(currentCandles) ? currentCandles : [],
+      fullHistoryLoaded: true,
+      chunksFetched: 0,
+      rateLimited: false,
+      aborted: false,
+    };
+  }
   const cleanCode = String(code || '').trim().toUpperCase();
   const today = todayLocalISO();
   const token = String(opts.finmindToken || '').trim();
@@ -946,6 +960,10 @@ export async function fetchStockHistoryBackfill(code, currentCandles, targetStar
 export async function fetchStockBundle(code, opts = {}) {
   const cleanCode = String(code || '').trim().toUpperCase();
   if (!cleanCode) throw new Error('請輸入股票代號');
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return demo.getStockBundle(cleanCode);
+  }
   const today = todayLocalISO();
   const token = String(opts.finmindToken || '').trim();
   const force = Boolean(opts.force);

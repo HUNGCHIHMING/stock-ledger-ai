@@ -1,4 +1,5 @@
 import { todayLocalISO, fetchStockNews } from '../data/index.js';
+import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
 import {
   getEffectiveConfig,
   saveConfig,
@@ -92,7 +93,7 @@ export function createStockTabs({
     const grid = document.getElementById('quickDiagGrid');
     const d = state.diag;
     if (!d || !d.available) {
-      grid.innerHTML = `<div class="col-span-full rounded-2xl card-surface p-4 text-xs text-slate-400">尚無診斷數據，請輸入台股代號查詢。</div>`;
+      grid.innerHTML = `<div class="col-span-full rounded-2xl card-surface p-4 text-xs text-slate-400">尚無診斷資料，請輸入台股代號查詢。</div>`;
       return;
     }
     const chgSigned = `${d.change >= 0 ? '+' : ''}${d.change.toFixed(2)}`;
@@ -124,7 +125,7 @@ export function createStockTabs({
 
       <div class="rounded-2xl card-surface p-4">
         <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>52 週高低點位階</span>
+          <span class="inline-flex items-center gap-1">52 週高低點位階 ${renderGuideBadgeHtml('diag-52w', '查看 52 週位階算式')}</span>
           <span class="font-mono font-semibold text-sky-400">${posPct}%</span>
         </div>
         <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden mt-3">
@@ -137,7 +138,7 @@ export function createStockTabs({
       </div>
 
       <div class="rounded-2xl card-surface p-4">
-        <div class="text-xs text-slate-400">20MA 月線 ／ 60MA 季線乖離率</div>
+        <div class="text-xs text-slate-400 flex items-center gap-1">20MA 月線 ／ 60MA 季線乖離率 ${renderGuideBadgeHtml('diag-bias', '查看乖離率算式')}</div>
         <div class="flex items-baseline gap-3 mt-1.5 tabular-nums">
           <span class="text-lg font-bold ${pnlClass(d.bias20Pct)}">${b20}</span>
           <span class="text-sm font-semibold ${pnlClass(d.bias60Pct)}">/ ${b60}</span>
@@ -146,14 +147,14 @@ export function createStockTabs({
       </div>
 
       <div class="rounded-2xl card-surface p-4">
-        <div class="text-xs text-slate-400">量能比（當日 / 5日均量）</div>
+        <div class="text-xs text-slate-400 flex items-center gap-1">量能比（當日 / 5日均量） ${renderGuideBadgeHtml('diag-vol', '查看量能比算式')}</div>
         <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums ${d.volRatio >= 1.5 ? 'rise-text' : 'text-sky-400'}">${vRatioStr}</div>
         <div class="text-[11px] text-slate-400 mt-2 tabular-nums">KD: ${d.kdK ?? '--'}/${d.kdD ?? '--'} ｜ RSI6: ${d.rsi6 ?? '--'}</div>
       </div>
 
       <div class="rounded-2xl card-surface p-4">
         <div class="flex items-center justify-between gap-2 text-xs text-slate-400">
-          <span>三大法人近 ${d.inst5d ? d.inst5d.days : 5} 日買賣明細</span>
+          <span class="inline-flex items-center gap-1">三大法人近 ${d.inst5d ? d.inst5d.days : 5} 日買賣明細 ${renderGuideBadgeHtml('diag-inst', '查看法人籌碼計算')}</span>
           <span class="font-bold tabular-nums ${pnlClass(instTotal)}">
             ${instTotal !== null ? `淨${instTotal > 0 ? '+' : ''}${fmtInt(instTotal)} 張` : '--'}
           </span>
@@ -233,7 +234,7 @@ export function createStockTabs({
         <span><span class="rise-text font-semibold">+$${fmtInt(estRewardAmt)}</span> / <span class="fall-text font-semibold">-$${fmtInt(estLossAmt)}</span></span>
       </div>
       <div class="pt-2 border-t border-slate-800 space-y-1">
-        <div class="text-slate-300 font-semibold">分 3 批紀律建倉建議：</div>
+        <div class="text-slate-300 font-semibold">分 3 批紀律進場建議：</div>
         <div class="flex justify-between text-[11px]"><span>第 1 批（30% 試單）</span><span class="font-mono">${fmtInt(b1)} 股（$${fmtInt(b1 * entry)}）</span></div>
         <div class="flex justify-between text-[11px]"><span>第 2 批（40% 確認轉強）</span><span class="font-mono">${fmtInt(b2)} 股（$${fmtInt(b2 * entry)}）</span></div>
         <div class="flex justify-between text-[11px]"><span>第 3 批（30% 突破前高）</span><span class="font-mono">${fmtInt(b3)} 股（$${fmtInt(b3 * entry)}）</span></div>
@@ -482,7 +483,7 @@ export function createStockTabs({
       rt && rt.running && rt.pendingUserMsg ? [...savedHistory, rt.pendingUserMsg] : savedHistory;
 
     if (displayHistory.length === 0 && !(rt && (rt.running || rt.errorText))) {
-      threadEl.innerHTML = `<div class="text-[11px] text-slate-400 italic px-1">尚未開始追問。可點上方常用問題或直接在下方輸入框追問（例如請 AI 進一步拆解毛利率、存貨或資本支出）。</div>`;
+      threadEl.innerHTML = `<div class="text-[11px] text-slate-400 italic px-1">尚未開始追問。可點上方常用問題或直接在下方輸入欄追問（例如請 AI 進一步拆解毛利率、存貨或資本支出）。</div>`;
       return;
     }
 
@@ -536,7 +537,7 @@ export function createStockTabs({
       const elapsed = Math.max(0, Math.floor((Date.now() - job.startedAt) / 1000));
       metaEl.textContent = `執行中 (${elapsed}s)...`;
       renderFinAiOutputBox(
-        `⏳ 正在解讀 ${code} ${state.bundle?.name || ''} 財報數據（${job.modelTag}${job.pdfInfo}）...\n已耗時 ${elapsed} 秒（含 PDF 時通常需 15～60 秒，可先切換其他標的）。`,
+        `⏳ 正在解讀 ${code} ${state.bundle?.name || ''} 財報資料（${job.modelTag}${job.pdfInfo}）...\n已耗時 ${elapsed} 秒（含 PDF 時通常需 15～60 秒，可先切換其他標的）。`,
         code
       );
       renderFinQaSection(true);
@@ -648,7 +649,7 @@ export function createStockTabs({
             </tr>`;
           })
           .join('')
-      : `<tr><td colspan="7" class="py-6 text-center text-slate-400">查無季度財報數據（ETF 或資料暫缺，可點右上角「+ 手動補錄季報」）</td></tr>`;
+      : `<tr><td colspan="7" class="py-6 text-center text-slate-400">查無季度財報資料（ETF 或資料暫缺，可點右上角「+ 手動補錄季報」）</td></tr>`;
 
     tbody.querySelectorAll('.fin-note-expand').forEach((cell) => {
       cell.addEventListener('click', () => {
@@ -1165,8 +1166,9 @@ export function createStockTabs({
       showToast('請先載入個股 K 線資料', 'warn');
       return;
     }
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const aiCfg = getEffectiveConfig();
-    if (aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
+    if (!isDemoMode && aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
       openGeminiWebModal('tech', { fromMissingKey: true });
       return;
     }
@@ -1219,8 +1221,9 @@ export function createStockTabs({
 
   async function handleRunFinAi() {
     if (!state.bundle) return;
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const cfg = getEffectiveConfig();
-    if (cfg.provider !== 'ollama' && !cfg.apiKey) {
+    if (!isDemoMode && cfg.provider !== 'ollama' && !cfg.apiKey) {
       openGeminiWebModal('financials', { fromMissingKey: true });
       return;
     }
@@ -1328,8 +1331,9 @@ export function createStockTabs({
     const question = (inp?.value || '').trim();
     if (!question) return;
 
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const cfg = getEffectiveConfig();
-    if (cfg.provider !== 'ollama' && !cfg.apiKey) {
+    if (!isDemoMode && cfg.provider !== 'ollama' && !cfg.apiKey) {
       showToast('多輪追問需要 Gemini / Claude / OpenAI API Key（或本機 Ollama），請先於設定窗填入', 'warn');
       openKeyConfigModal();
       return;
@@ -1457,13 +1461,14 @@ export function createStockTabs({
     outlookJobsByCode.delete(code);
     saveOutlookCacheEntry(code, res.outlookObj || {}, { modelTag: '本機診斷引擎（免 Key）', updatedAt: res.updatedAt }, 'local');
     if (state.code === code && state.activeTab === 'analysis') renderAnalysisTab();
-    showToast(`已依本機數據產生 ${code} ${name} 研究筆記（免 Key）！`, 'success');
+    showToast(`已依本機資料產生 ${code} ${name} 研究筆記（免 Key）！`, 'success');
   }
 
   async function handleRunOutlookAi() {
     if (!state.bundle) return;
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const aiCfg = getEffectiveConfig();
-    if (aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
+    if (!isDemoMode && aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
       openGeminiWebModal('outlook', { fromMissingKey: true });
       return;
     }
@@ -1637,7 +1642,7 @@ export function createStockTabs({
         const modalChk = document.getElementById('cfgGeminiSearchGrounding');
         if (modalChk) modalChk.checked = checked;
         syncAiQuickToggles();
-        showToast(checked ? '已開啟 Gemini Google 聯網即時搜尋' : '已關閉 Gemini Google 聯網搜尋', 'info');
+        showToast(checked ? '已開啟 Gemini Google 連網即時搜尋' : '已關閉 Gemini Google 連網搜尋', 'info');
       })
     );
 

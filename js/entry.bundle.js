@@ -1,9 +1,9 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.0.3";
-  var APP_VERSION_NUM = "1.0.3";
-  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
+  var APP_VERSION = "v1.1.0";
+  var APP_VERSION_NUM = "1.1.0";
+  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -210,8 +210,24 @@
     const unlocked = Boolean(vault && vault.isUnlocked());
     const st = vault && typeof vault.getStatus === "function" ? vault.getStatus() : {};
     const bkp = vault && typeof vault.getBackupStatus === "function" ? vault.getBackupStatus() : {};
+    const isDemoMode = Boolean(st.isDemo || globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
     const nsId = st.nsId || pageState.nsId || "--";
     const backendLabel = formatStorageLabel(st.storageBackend || pageState.storageBackend);
+    if (isDemoMode) {
+      if (pill) {
+        pill.className = "pill-badge pill-info";
+        pill.textContent = "示範模式就緒";
+      }
+      panel.className = "entry-vault-panel is-unlocked";
+      panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-4"><div style="flex: 1 1 320px;"><div class="font-bold text-sky-300" style="font-size: 16px;">✓ 線上互動示範模式已就緒・免設主密碼</div><p class="text-xs text-slate-300" style="margin: 6px 0 0; line-height: 1.6;">已載入 5 檔虛構台股投資組合、2 年離線 K 線、籌碼、財報與模擬 AI 報告。所有操作皆在瀏覽器分頁記憶體真算（重整保留、關閉即清），不會寫入您的本機硬碟。</p></div><div class="flex flex-wrap items-center gap-2"><button id="btnEntryDemoReset" type="button" class="entry-btn-secondary">↺ 重置示範資料</button><a href="${escapeHtml(VERSION_INFO.releasesUrl)}" target="_blank" rel="noopener noreferrer" class="entry-btn-primary">⬇ 下載離線正式版</a></div></div>`;
+      const resetBtn = document.getElementById("btnEntryDemoReset");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          globalThis.TWStockDemo?.resetDemoData?.({ reload: true });
+        });
+      }
+      return;
+    }
     if (unlocked) {
       if (pill) {
         pill.className = "pill-badge pill-ok";
@@ -253,7 +269,7 @@
         pill.textContent = "🔒 金庫已上鎖";
       }
       panel.className = "entry-vault-panel is-locked";
-      panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-4"><div style="flex: 1 1 320px;"><div class="font-bold text-amber-300" style="font-size: 16px;">金庫已上鎖</div><p class="text-xs text-slate-300" style="margin: 6px 0 0; line-height: 1.6;">命名空間：<span class="font-mono text-sky-300">${escapeHtml(nsId)}</span> ｜ 請輸入主密碼解鎖，亦可從彈窗掛載 <span class="font-mono">.vault.enc</span> 備份檔或使用緊急救援金鑰重設密碼。</p></div><div class="flex flex-wrap items-center gap-2"><button id="btnEntryOpenVaultGate" type="button" class="entry-btn-primary">🔓 輸入主密碼解鎖金庫</button></div></div>`;
+      panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-4"><div style="flex: 1 1 320px;"><div class="font-bold text-amber-300" style="font-size: 16px;">金庫已上鎖</div><p class="text-xs text-slate-300" style="margin: 6px 0 0; line-height: 1.6;">命名空間：<span class="font-mono text-sky-300">${escapeHtml(nsId)}</span> ｜ 請輸入主密碼解鎖，亦可從視窗掛載 <span class="font-mono">.vault.enc</span> 備份檔或使用緊急救援金鑰重設密碼。</p></div><div class="flex flex-wrap items-center gap-2"><button id="btnEntryOpenVaultGate" type="button" class="entry-btn-primary">🔓 輸入主密碼解鎖金庫</button></div></div>`;
     }
     const openBtn = document.getElementById("btnEntryOpenVaultGate");
     if (openBtn) {

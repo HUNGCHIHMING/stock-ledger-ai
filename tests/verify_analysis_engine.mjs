@@ -315,7 +315,7 @@ try {
   assert.strictEqual(cnyesNorm[0].title, '台積電先進製程最新快訊');
   assert(!cnyesNorm[0].title.includes('<mark>'));
 
-  // 5. 本地帳務橋接（合成資料驗證同日交易排序與 AVG / FIFO 一致性）
+  // 5. 本機帳務橋接（合成資料驗證同日交易排序與 AVG / FIFO 一致性）
   for (const mode of ['avg', 'fifo']) {
     lsStore.set(
       'tw_stock_portfolio_v1',
@@ -981,7 +981,7 @@ try {
   const gGroundRes = await AI.callLlmRaw({ prompt: '請判斷技術面', jsonMode: true });
   assert(Array.isArray(groundingPayload.tools) && groundingPayload.tools[0].google_search, 'Gemini Grounding MUST inject google_search tool');
   assert.strictEqual(groundingPayload.generationConfig?.responseMimeType, undefined, 'Gemini Grounding MUST omit responseMimeType to avoid HTTP 400');
-  assert(gGroundRes.modelTag.includes('🌐聯網'));
+  assert(gGroundRes.modelTag.includes('🌐連網'));
   assert.strictEqual(gGroundRes.sources.length, 1, 'Must deduplicate & strip non-http(s) URLs');
   assert.strictEqual(gGroundRes.sources[0].url, 'https://news.cnyes.com/news/id/999');
   assert.strictEqual(gGroundRes.searchQueries.length, 1);
@@ -1129,9 +1129,9 @@ try {
   } catch (e) {
     caughtGround429 = e.message;
   }
-  assert(caughtGround429.includes('目前開啟 🌐 聯網搜尋'));
+  assert(caughtGround429.includes('目前開啟 🌐 連網搜尋'));
   const gGroundGuide = AI.formatAiErrorGuide(caughtGround429, { provider: 'gemini', model: 'gemini-3.5-flash' });
-  assert(gGroundGuide.includes('取消勾選按鈕列的「🌐 聯網搜尋」'));
+  assert(gGroundGuide.includes('取消勾選按鈕列的「🌐 連網搜尋」'));
   AI.clearKeys();
 
   // 11. 模型清單過濾、由新到舊排序與動態說明
@@ -1362,7 +1362,7 @@ try {
   AI.clearKeys();
 
   // 16. 白話額度提示檢查
-  const plainQuotaGuide = AI.formatAiErrorGuide('HTTP 429: Quota exceeded (目前開啟 🌐 聯網搜尋)', { provider: 'gemini', model: 'gemini-3.5-flash' });
+  const plainQuotaGuide = AI.formatAiErrorGuide('HTTP 429: Quota exceeded (目前開啟 🌐 連網搜尋)', { provider: 'gemini', model: 'gemini-3.5-flash' });
   assert(plainQuotaGuide.includes('免費方案額度極低，日常操作容易卡住，建議改用付費金鑰（依量計費，個人使用成本通常很低）'));
   assert(!plainQuotaGuide.includes('免費層易 429'));
 
@@ -2531,7 +2531,7 @@ try {
     assert.deepStrictEqual(planAutoMarketLocalDiag({ fromCache: true, force: false, marketLocalEntry: oldEntry }), { ai: false });
   }
 
-  // ===== 歷史分批補抓（無上限）、5Y/10Y 區間與免費前復權演算法 =====
+  // ===== 歷史分批補抓（無上限）、5Y/10Y 區間與免費前還原演算法 =====
   {
     // 1) filterCandlesByRange: 5Y / 10Y / ALL on 12-year monthly dataset
     const twelveYears = [];

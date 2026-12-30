@@ -60,6 +60,7 @@ import {
 } from '../shared/tw_stocks_dict.js';
 import { escapeHtml } from '../shared/format.js';
 import { getUiPrefs, saveUiPrefs, onUiPrefsChange } from '../shared/ui_prefs.js';
+import { createPageGuideController } from '../shared/guide_tour.js';
 
 // 掛載計算引擎至全域（維持與既有工具相容）
 export const PortfolioEngine = {
@@ -423,7 +424,7 @@ function recomputeAndRenderAll() {
     ? appData.navSnapshots[appData.navSnapshots.length - 1].date
     : '--';
   document.getElementById('headerMetaSubtitle').innerHTML =
-    `最新快照：<span class="font-mono">${escapeHtml(lastSnap)}</span> ｜ 目前持倉：<span class="font-semibold">${latestSummary.holdingCount}</span> 檔 ｜ 成本模式：<span class="text-sky-500 font-semibold">${uiState.costMethod === 'avg' ? '移動平均' : 'FIFO'}</span> ｜ 快捷鍵：<kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">/</kbd> 搜尋 <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">N</kbd> 記帳`;
+    `最新快照：<span class="font-mono">${escapeHtml(lastSnap)}</span> ｜ 目前持股：<span class="font-semibold">${latestSummary.holdingCount}</span> 檔 ｜ 成本模式：<span class="text-sky-500 font-semibold">${uiState.costMethod === 'avg' ? '移動平均' : 'FIFO'}</span> ｜ 快捷鍵：<kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">/</kbd> 搜尋 <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">N</kbd> 記帳`;
 
   renderCurrentTab();
   if (uiState.drawerCode) drawer.renderDrawerContent();
@@ -656,6 +657,146 @@ async function startApp() {
   applyTheme();
   bindEvents();
   registerDockHooks();
+  createPageGuideController({
+    getFormulaEntry: (key) => {
+      const s = latestSummary || {};
+      const methodLabel = uiState.costMethod === 'fifo' ? 'FIFO 先進先出' : '移動平均法';
+      const totalEquityIn = (Number(s.totalBankPayments) || 0) + (Number(s.latestLoanBalance) || 0) + (Number(s.totalNetCapitalIn) || 0);
+      if (key === 'kpi-equity') {
+        const mrText = s.overallMaintenanceRatio !== null && s.overallMaintenanceRatio !== undefined
+          ? `${(s.overallMaintenanceRatio * 100).toFixed(1)}%`
+          : '目前無融資／融券';
+        return {
+          title: '現有持股帳面淨權益',
+          summary: '代表目前所有持股依最新收盤價換算後的淨值（已扣除預估賣出稅費與融資借款負債）。',
+          formulaLines: [
+            `目前持股淨權益 = $${fmtInt(s.totalStockValue || 0)}（${s.holdingCount || 0} 檔持股）`,
+            `融資餘額負債 = $${fmtInt(s.totalMarginLoan || 0)}`,
+            `整戶維持率 = ${mrText}`,
+          ],
+          tip: '點擊「⚡ 更新股價並快照」可更新今日最新收盤價與淨值紀錄。',
+        };
+      }
+      if (key === 'kpi-pnl') {
+        return {
+          title: '累計總收益（已實現＋未實現）',
+          summary: '加總所有歷史賣出損益、現金股利以及目前仍持有部位的帳面浮動損益。',
+          formulaLines: [
+            `已實現含息 = ${fmtSigned(s.totalRealizedPnl || 0)}（含股利 $${fmtInt(s.totalDividends || 0)}）`,
+            `帳面未實現 = ${fmtSigned(s.totalUnrealizedPnl || 0)}`,
+            `合計 = ${fmtSigned(s.totalCombinedPnl || 0)}`,
+          ],
+          tip: `目前採用「${methodLabel}」計算未實現與已實現成本，可在頂部隨時切換比較。`,
+        };
+      }
+      if (key === 'kpi-roi') {
+        return {
+          title: '整體投資報酬率',
+          summary: '累計總收益相對於總投入資金（銀行繳款＋餘款＋自有增資）的百分比報酬。',
+          formulaLines: [
+            `總投入基底 = 繳款 $${fmtInt(s.totalBankPayments || 0)} + 餘款 $${fmtInt(s.latestLoanBalance || 0)} + 增資 $${fmtInt(s.totalNetCapitalIn || 0)} = $${fmtInt(totalEquityIn)}`,
+            `整體報酬率 = ${fmtSigned(s.totalCombinedPnl || 0)} ÷ $${fmtInt(totalEquityIn)} ≈ ${fmtPct(s.overallRoi, 2, true)}`,
+          ],
+          tip: '若分批投入時間差距大，建議同時參考「XIRR 年化報酬率」更能反映時間價值。',
+        };
+      }
+      if (key === 'kpi-xirr') {
+        return {
+          title: '整體股票 / 自有資金 XIRR 年化',
+          summary: '將不同日期的每筆買進、賣出、配息與目前淨值，折算為等效年化報酬率。',
+          formulaLines: [
+            `整體股票 XIRR = ${fmtPct(s.stockXirr, 2, true)}（股票現金流）`,
+            `自有資金 XIRR = ${fmtPct(s.equityXirr, 2, true)}（含借款／增資）`,
+          ],
+          tip: '當自有資金 XIRR 高於股票 XIRR，代表槓桿資金的投資效率高於借款利率成本。',
+        };
+      }
+      if (key === 'cost-mode') {
+        return {
+          title: '成本計算法：移動平均 vs FIFO',
+          summary: '僅改變已實現與未實現的成本分攤口徑，不影響總資產淨值與累計總收益。',
+          formulaLines: [
+            `目前模式：${methodLabel}`,
+            '移動平均：每次買進更新加權均價',
+            'FIFO 先進先出：賣出優先扣除最早買進批號',
+          ],
+          tip: '切換後所有 KPI、排行圖與明細抽屜會即時重算，不修改原始交易紀錄。',
+        };
+      }
+      if (key === 'nav-mdd') {
+        const mddTxt = document.getElementById('mddBadge')?.textContent?.trim() || '最大回撤 --';
+        return {
+          title: '區間最大回撤（MDD）',
+          summary: '衡量選定區間內，資產淨值從歷史最高峰跌落至後續波谷的最大百分比跌幅。',
+          formulaLines: [
+            `目前顯示：${mddTxt}`,
+            'MDD = (波谷淨值 − 前期高峰淨值) ÷ 前期高峰淨值',
+          ],
+          tip: '勾選「疊加回撤曲線」可同時觀察回撤深度與修復時間。',
+        };
+      }
+      if (key === 'alloc-lookthrough') {
+        return {
+          title: '持股配置與 ETF 穿透曝險',
+          summary: '切換「穿透 ETF」模式後，系統會依 ETF 成分股權重把間接持股拆回個股合併計算。',
+          formulaLines: [
+            `目前持股檔數：${s.holdingCount || 0} 檔`,
+            '單股實質曝險 = 直接持股市值 + Σ(ETF 市值 × 該股權重)',
+          ],
+          tip: '可點擊「⚙ ETF 成分股比例」自行更新或貼上各檔 ETF 最新權重。',
+        };
+      }
+      return null;
+    },
+    steps: [
+      {
+        selector: '#kpiGrid',
+        title: '四大核心資產指標與維持率',
+        body: '這裡彙總您目前的持股淨權益、累計總收益、整體報酬率與 XIRR 年化報酬；若有融資融券部位也會同步顯示整戶維持率。',
+        tip: '點擊頂部「ⓘ 引導」可隨時查看每個數字代入真實帳務後的算式。',
+        beforeShow: () => switchTab('dashboard'),
+      },
+      {
+        selector: '#btnFetchPrices',
+        title: '一鍵更新股價與快照',
+        body: '可即時同步最新收盤價並記錄當日淨值快照；左側切換器也能在「移動平均」與「FIFO 先進先出」間即時比對損益。',
+        beforeShow: () => switchTab('dashboard'),
+      },
+      {
+        selector: '#chartNavHistory',
+        title: '資產淨值與最大回撤走勢',
+        body: '檢視總資產淨值、扣除借款餘款後的純獲利曲線，並可切換 3M / 6M / 1Y / 3Y / ALL 或疊加歷史回撤百分比。',
+        beforeShow: () => switchTab('dashboard'),
+      },
+      {
+        selector: '#chartAllocation',
+        title: '持股配置與 ETF 穿透分析',
+        body: '除了依個股、類別與含現金檢視，還能切換「穿透 ETF」算出您實際對單一權值股的集中度風險。',
+        beforeShow: () => switchTab('dashboard'),
+      },
+      {
+        selector: '#tab-stocks',
+        title: '股票總表與個股明細抽屜',
+        body: '支援依分類、關鍵字篩選與排序；點擊任一標的列即可打開抽屜檢視交易明細、筆記與「除權息自動推算」。',
+        beforeShow: () => switchTab('stocks'),
+      },
+      {
+        selector: '#tab-ledger',
+        title: '新增交易、批次匯入與範本下載',
+        body: '支援單筆買賣／融資券／配息配股與 Excel / CSV / ODS 批次匯入，亦可直接點「📥 下載範例範本」取得空白或示範檔。',
+        beforeShow: () => switchTab('ledger'),
+      },
+      {
+        selector: '#twDockSettingsMenu .dock-submenu-panel',
+        title: '共用設定選單與加密備份',
+        body: '集中管理 7 大功能：備份／匯出（.vault.enc 與跨平台 Excel/ODS/CSV/JSON/Markdown）、資安金庫（主密碼與救援金鑰）、金鑰與 AI 設定、風格主題（深淺色／紅漲綠跌／密度）、檢查更新、清除重置與登出。',
+        tip: '導覽結束後可隨時點底部「設定」開啟，或點頂部「🎯 導覽」重播。',
+        beforeShow: () => { globalThis.TWStock?.Dock?.openSubmenu?.(); },
+        afterHide: () => { globalThis.TWStock?.Dock?.closeSubmenu?.(); },
+      },
+    ],
+    onStop: () => { globalThis.TWStock?.Dock?.closeSubmenu?.(); },
+  });
   tables.toggleTxFormVisibility();
   switchTab('dashboard');
   recomputeAndRenderAll();

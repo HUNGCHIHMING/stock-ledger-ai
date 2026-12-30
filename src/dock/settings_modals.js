@@ -134,7 +134,7 @@ function buildModalsHtml() {
                       <td>下方「還原備份」匯回 JSON / 筆記 / 自選；交易 CSV 至持股頁批次匯入</td>
                     </tr>
                     <tr>
-                      <td><strong>適用場景</strong></td>
+                      <td><strong>適用情境</strong></td>
                       <td>日常自動同步、換電腦搬家、重裝瀏覽器前封存</td>
                       <td>Excel / Numbers / LibreOffice 查閱分析、Obsidian / Notion 歸檔</td>
                     </tr>

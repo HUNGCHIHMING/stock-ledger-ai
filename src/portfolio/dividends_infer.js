@@ -11,7 +11,7 @@ export function normalizeDividendEvents(rawRecords, fallbackCode = '') {
 
   for (const row of rawRecords || []) {
     if (!row) continue;
-    // 相容 FinMind TaiwanStockDividend 原始格式與本地 stock.dividendInfo.history 格式
+    // 相容 FinMind TaiwanStockDividend 原始格式與本機 stock.dividendInfo.history 格式
     const isFinmind = 'CashExDividendTradingDate' in row || 'StockExDividendTradingDate' in row || 'CashEarningsDistribution' in row;
     const cashPerShare = isFinmind
       ? Math.round(((Number(row.CashEarningsDistribution) || 0) + (Number(row.CashStatutorySurplus) || 0)) * 10000) / 10000
@@ -385,6 +385,8 @@ export function createDividendInferController(ctx) {
     renderRows();
 
     const token = getFinmindToken();
+    const demo = globalThis.TWStockDemo;
+    const isDemoMode = Boolean(demo && typeof demo.isActive === 'function' && demo.isActive());
     const stockMap = new Map((appData.stocks || []).map((s) => [String(s.code || '').trim().toUpperCase(), s]));
     let webOk = 0;
     let fallbackLocal = 0;
@@ -395,6 +397,15 @@ export function createDividendInferController(ctx) {
         const code = codes[cursor++];
         const startDate = txByCode.get(code) || '2015-01-01';
         const st = stockMap.get(code);
+        if (isDemoMode) {
+          if (st && st.dividendInfo && Array.isArray(st.dividendInfo.history) && st.dividendInfo.history.length > 0) {
+            lastRawByCode[code] = st.dividendInfo.history;
+            fallbackLocal++;
+          } else {
+            lastRawByCode[code] = [];
+          }
+          continue;
+        }
         try {
           const params = new URLSearchParams({
             dataset: 'TaiwanStockDividend',
@@ -409,7 +420,7 @@ export function createDividendInferController(ctx) {
             webOk++;
             continue;
           }
-          // 若線上回傳空資料，使用本地歷史股利
+          // 若線上回傳空資料，使用本機歷史股利
           if (st && st.dividendInfo && Array.isArray(st.dividendInfo.history) && st.dividendInfo.history.length > 0) {
             lastRawByCode[code] = st.dividendInfo.history;
             fallbackLocal++;
@@ -432,7 +443,9 @@ export function createDividendInferController(ctx) {
     isFetching = false;
     recomputeFromCache();
     if (statusEl) {
-      statusEl.textContent = `已完成 ${codes.length} 檔查詢（線上 FinMind ${webOk} 檔${fallbackLocal ? `、回退本地股利紀錄 ${fallbackLocal} 檔` : ''}）。`;
+      statusEl.textContent = isDemoMode
+        ? `示範模式：已使用內建離線歷年除權息資料完成 ${codes.length} 檔推算。`
+        : `已完成 ${codes.length} 檔查詢（線上 FinMind ${webOk} 檔${fallbackLocal ? `、回退本機股利紀錄 ${fallbackLocal} 檔` : ''}）。`;
     }
   }
 
@@ -495,7 +508,7 @@ export function createDividendInferController(ctx) {
         });
       }
 
-      // 同步寫入本地 dividendInfo.history
+      // 同步寫入本機 dividendInfo.history
       const st = stockMap.get(it.code);
       if (st) {
         if (!st.dividendInfo) {

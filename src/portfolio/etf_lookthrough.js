@@ -605,7 +605,7 @@ export function createEtfWeightsController(ctx) {
         applyParsedText(text || '');
       } catch (_) {
         if (msgEl) {
-          msgEl.textContent = '瀏覽器未允許直接讀取剪貼簿，請點進下方輸入框按 Ctrl+V 貼上，再點「解析並帶入」。';
+          msgEl.textContent = '瀏覽器未允許直接讀取剪貼簿，請點進下方輸入欄按 Ctrl+V 貼上，再點「解析並帶入」。';
           msgEl.className = 'text-[11px] text-amber-400';
         }
         document.getElementById('etfWeightsPasteInput')?.focus();

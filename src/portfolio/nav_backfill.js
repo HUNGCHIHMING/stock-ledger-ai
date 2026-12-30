@@ -256,7 +256,7 @@ export function reconstructDailyNavSnapshots(data, priceHistoryByCode = {}, toda
       cumCapitalIn += cf.type === '出金' ? -Math.abs(amt) : Math.abs(amt);
     }
 
-    // 同步更新當日收盤市價並計算持倉淨權益
+    // 同步更新當日收盤市價並計算持股淨權益
     let totalBuyCost = 0;
     let totalSellAndDiv = 0;
     let totalStockValue = 0;
@@ -335,6 +335,10 @@ export function createNavBackfillController(ctx) {
   }
 
   async function fetchFinmindDailyClose(code, startDate, endDate, token = '') {
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+      return demo.getHistCloseSeries(code, startDate, endDate);
+    }
     const params = new URLSearchParams({
       dataset: 'TaiwanStockPrice',
       data_id: code,
@@ -383,6 +387,8 @@ export function createNavBackfillController(ctx) {
   }
 
   async function maybeAutoBackfillHistoricalNav(reason = 'boot') {
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === 'function' && demo.isActive()) return;
     const Vault = ctx.getVault();
     if (!Vault || !Vault.isUnlocked()) return;
     const appData = ctx.getAppData();

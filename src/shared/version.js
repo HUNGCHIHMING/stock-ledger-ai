@@ -1,5 +1,5 @@
-export const APP_VERSION = 'v1.0.3';
-export const APP_VERSION_NUM = '1.0.3';
+export const APP_VERSION = 'v1.1.0';
+export const APP_VERSION_NUM = '1.1.0';
 export const APP_BUILD_DATE =
   typeof __TWSTOCK_BUILD_DATE__ === 'string' && __TWSTOCK_BUILD_DATE__
     ? __TWSTOCK_BUILD_DATE__

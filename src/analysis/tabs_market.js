@@ -5,6 +5,7 @@ import {
   fetchMarketNews,
 } from '../data/index.js';
 import { calcAll, calcQuickDiagnosis } from '../indicators/index.js';
+import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
 import {
   getEffectiveConfig,
   formatAiErrorGuide,
@@ -325,7 +326,7 @@ export function createMarketTabs({
       ? `
         <div class="rounded-2xl card-surface p-4">
           <div class="flex items-center justify-between text-xs text-slate-400">
-            <span>期現貨正逆價差</span>
+            <span class="inline-flex items-center gap-1">期現貨正逆價差 ${renderGuideBadgeHtml('market-basis', '查看正逆價差算式')}</span>
             <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${basis.points >= 0 ? '正價差' : '逆價差'}</span>
           </div>
           <div class="flex items-baseline gap-2 mt-1.5 tabular-nums">
@@ -384,7 +385,7 @@ export function createMarketTabs({
       ? `
         <div class="rounded-2xl card-surface p-4">
           <div class="flex items-center justify-between text-xs text-slate-400">
-            <span>外資台指期未平倉</span>
+            <span class="inline-flex items-center gap-1">外資台指期未平倉 ${renderGuideBadgeHtml('market-oi', '查看期貨未平倉說明')}</span>
             <span class="font-mono text-[10px] text-slate-400">${escapeHtml(latestOi.date)}</span>
           </div>
           <div class="flex items-baseline gap-2 mt-1.5 tabular-nums">
@@ -545,7 +546,7 @@ export function createMarketTabs({
       </div>
 
       <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-2">
-        <div class="font-bold text-slate-200">具體盤勢與倉位執行建議</div>
+        <div class="font-bold text-slate-200">具體盤勢與部位執行建議</div>
         <div id="mktActionPlanBody" class="text-slate-300 leading-relaxed">${renderStructuredPlanHtml(d.actionPlan)}</div>
       </div>
       ${renderScoreBreakdownHtml(d.breakdown, score, d.methodology)}
@@ -777,8 +778,9 @@ export function createMarketTabs({
       showToast('請先等待大盤資料載入完成', 'warn');
       return;
     }
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
     const aiCfg = getEffectiveConfig();
-    if (aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
+    if (!isDemoMode && aiCfg.provider !== 'ollama' && !aiCfg.apiKey) {
       openGeminiWebModal('market', { fromMissingKey: true });
       return;
     }

@@ -21,7 +21,7 @@ export async function fetchJsonDirectWithValidator(
   const text = await fetchWithTimeout(targetUrl, timeoutMs);
   const json = JSON.parse(text);
   if (validator(json)) return { data: json, source: '直連官方' };
-  throw new Error('官方端點回傳格式不符或尚無數據');
+  throw new Error('官方端點回傳格式不符或尚無資料');
 }
 
 export { fetchJsonDirectWithValidator as fetchJsonWithProxyFallback };
@@ -262,6 +262,16 @@ export function createPricesManager(ctx) {
       : [...appData.stocks];
     if (!targetStocks.length) {
       return maybeRefreshEmptySnap();
+    }
+
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+      const rDemo = demo.getLatestPrices(targetStocks);
+      const applied = applyPriceMap(rDemo.map, '示範模擬收盤價', rDemo.prevMap, { autoSnapshot: true, isAuto, forceSnapshot });
+      if (!isAuto && typeof ctx.showToast === 'function') {
+        ctx.showToast('示範模式：已套用內建模擬收盤價（正式離線版支援即時報價）。', 'info');
+      }
+      return { ...applied, skipped: false, failed: false };
     }
 
     isFetchingPrices = true;

@@ -286,7 +286,7 @@ assert(!diag0050.includes('NaN'), '0050 diagnoseFinancials must not contain NaN'
 assert(diag0050.includes('毛利率異常承壓警示'), 'Expected margin drop alert for 0050');
 
 const diag2317 = diagnoseFinancials(syntheticData.stocks[2], sumAvg.stockMetrics[2]);
-assert(diag2317.includes('目前尚無財報／季報數據'), 'Empty financials should show friendly prompt');
+assert(diag2317.includes('目前尚無財報／季報資料'), 'Empty financials should show friendly prompt');
 
 // 9. 日／週淨值差異
 const deltasMon = calcNavPeriodDeltas(syntheticData, sumAvg, '2026-12-14');
@@ -1388,7 +1388,7 @@ try {
     priceFetchers,
   });
 
-  // 1) 同價且今日已有快照時，forceSnapshot: true 仍須刷新今日快照
+  // 1) 同價且今日已有快照時，forceSnapshot: true 仍須更新今日快照
   const pmForce = createPricesManager(
     makeMockCtx({
       cnyes: async () => ({

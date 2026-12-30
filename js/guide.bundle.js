@@ -1,9 +1,9 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.0.3";
-  var APP_VERSION_NUM = "1.0.3";
-  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
+  var APP_VERSION = "v1.1.0";
+  var APP_VERSION_NUM = "1.1.0";
+  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -172,7 +172,7 @@
         "批次試算表匯入：支援 Excel（.xlsx / .xls）、LibreOffice（.ods）、Apple Numbers（.numbers）、CSV、TSV 與 JSON（含本系統 twstock_full_v2 完整 JSON 備份）；讀取多工作表檔案時會自動偵測「交易明細」或「當沖紀錄」分頁。",
         "跨平台匯出與匯回：.xlsx 與 .ods 可選擇同步為每檔個股建立獨立交易分頁，並含「研究筆記」與「自選清單」工作表；交易 CSV 與研究筆記 CSV 皆自動附加 UTF-8 BOM（Mac Numbers / Windows Excel / Google Sheets 開啟中文不亂碼）；Markdown（.md）為純閱讀歸檔格式（唯讀），適合放進 Obsidian / Notion 查閱。",
         "「設定 → 備份 / 匯出 → 還原備份」支援匯入完整 .json 備份、研究筆記 .csv，或本系統匯出之 .xlsx / .ods（會自動讀取並比對研究筆記與自選清單差異）；交易明細 CSV 請改至持股頁「新增交易 → 批次匯入」。",
-        "範例檔與更新收盤價腳本：點擊「📂 開啟範例資料夾」取用 example/ 範本；Windows 雙擊 update_prices.bat（或 update_prices.ps1），macOS 執行 update_prices.command，Linux 執行 update_prices.sh 或 python3 update_prices.py。"
+        "範例檔與更新收盤價腳本：點擊「📥 下載範例範本」可直接下載空白或示範檔（離線版亦位於 example/ 資料夾）；Windows 雙擊 update_prices.bat（或 update_prices.ps1），macOS 執行 update_prices.command，Linux 執行 update_prices.sh 或 python3 update_prices.py。"
       ],
       plugin: false
     },
@@ -184,7 +184,7 @@
       description: "可自備 Google Gemini、OpenAI、Anthropic API Key 或連線本機 Ollama 模型，也可以完全免金鑰使用。",
       bullets: [
         "免 Key 方式一：「本機快速診斷」直接依據技術指標與財報規則於瀏覽器離線計算；看盤分析的四個 AI 分頁（個股技術面／財報［ETF 略過］／基本面展望與大盤戰情室）在每日更新行情、手動重新抓取或新加入個股／自選時也會自動靜默執行（保留既有雲端 AI 結果與手寫研究筆記，不增加未備份提醒次數）。",
-        "免 Key 方式二：「免費網頁 AI 對話貼回」一鍵複製系統整理的數據提問，貼至網頁版 AI 後再貼回報告解析儲存。",
+        "免 Key 方式二：「免費網頁 AI 對話貼回」一鍵複製系統整理的資料提問，貼至網頁版 AI 後再貼回報告解析儲存。",
         "所有 API Key 僅加密存放於您的本機金庫中，不會透過任何中介伺服器轉發。"
       ],
       plugin: false
@@ -207,7 +207,7 @@
       plain: "依格式於「備份 / 匯出 → 還原備份」比對差異還原，或於持股頁「批次匯入」匯回交易"
     },
     {
-      item: "適用場景",
+      item: "適用情境",
       enc: "日常自動同步備份、換電腦搬家、重裝瀏覽器前完整封存",
       plain: "Excel / Numbers / LibreOffice 試算表查閱分析、Obsidian / Notion 筆記歸檔、部分資料交換"
     }
@@ -353,9 +353,9 @@
     },
     {
       service: "Google 新聞搜尋外連（不直接抓 RSS）",
-      domains: "news.google.com 搜尋跳轉",
+      domains: "news.google.com 外部搜尋",
       purpose: "個股／大盤新聞搜尋外連（點擊另開原站搜尋頁）",
-      note: "僅提供外部搜尋跳轉連結，不直接抓取 RSS；新聞版權歸各媒體所有"
+      note: "僅提供外部搜尋連結，不直接抓取 RSS；新聞版權歸各媒體所有"
     },
     {
       service: "Google Gemini API",
@@ -561,10 +561,135 @@
     } catch (_) {
     }
   }
+  var VISUAL_GUIDE_SCENES = [
+    {
+      id: "portfolio-dashboard",
+      label: "總覽儀表板",
+      img: "docs/images/guide/01-portfolio-dashboard.webp",
+      alt: "持股帳務總管總覽儀表板編號說明圖",
+      title: "總覽儀表板：資產全貌與回撤監控",
+      subtitle: "掌握總資產淨權益、累計總收益、XIRR 年化與歷史淨值走勢。",
+      callouts: [
+        { num: "1", title: "四大核心 KPI 與維持率", desc: "即時顯示帳面淨權益、已實現＋未實現總收益、整體報酬率與股票／自有資金雙 XIRR。" },
+        { num: "2", title: "成本法切換與更新股價", desc: "可隨時在「移動平均」與「FIFO 先進先出」間切換重算，並一鍵更新今日收盤價與快照。" },
+        { num: "3", title: "資產淨值與最大回撤走勢", desc: "支援 3M～ALL 時間區間與「疊加回撤曲線」，看清獲利與風險回檔幅度。" },
+        { num: "4", title: "引導模式與互動導覽", desc: "點擊「ⓘ 引導」可查看代入真實數字的算式，點擊「🎯 導覽」可啟動聚光燈導覽。" }
+      ]
+    },
+    {
+      id: "portfolio-stocks",
+      label: "股票總表與明細",
+      img: "docs/images/guide/02-portfolio-stocks.webp",
+      alt: "股票總表與明細檢視編號說明圖",
+      title: "股票總表：篩選排序與除權息推算",
+      subtitle: "集中管理所有現股、融資融券與已出清標的。",
+      callouts: [
+        { num: "1", title: "持股篩選與即時搜尋", desc: "可切換「僅看目前持股」或顯示全部歷史標的，並支援代號、名稱與筆記關鍵字篩選。" },
+        { num: "2", title: "個股績效與提醒標籤", desc: "自動標示達目標價、觸及停損或融資維持率警示；點擊任一列即可開啟右側明細抽屜。" },
+        { num: "3", title: "除權息自動推算", desc: "比對歷年除權息紀錄與當下持股數，快速補齊漏記的現金股利與股票股利。" }
+      ]
+    },
+    {
+      id: "portfolio-import",
+      label: "新增與批次匯入",
+      img: "docs/images/guide/03-portfolio-import.webp",
+      alt: "新增交易與批次匯入面板編號說明圖",
+      title: "新增交易與多格式批次匯入",
+      subtitle: "支援單筆登錄，也能直接上傳 Excel / ODS / CSV / Numbers / JSON 批次匯入。",
+      callouts: [
+        { num: "1", title: "單筆／批次模式切換", desc: "平時新增一兩筆可用單筆表單自動算稅費；補登多筆歷史交易則切至批次匯入。" },
+        { num: "2", title: "多格式檔案上傳與預覽", desc: "自動識別 Big5/UTF-8 編碼、民國年日期與工作表名稱，匯入前先預覽並自動跳過重複交易。" },
+        { num: "3", title: "標準範本下載", desc: "提供 CSV 與 Excel 範本，直接套用欄位即可零錯誤匯入。" }
+      ]
+    },
+    {
+      id: "analysis-stock",
+      label: "個股 K 線與 AI",
+      img: "docs/images/guide/04-analysis-stock.webp",
+      alt: "個股 K 線與 AI 技術分析編號說明圖",
+      title: "個股看盤：互動 K 線與三軌 AI 診斷",
+      subtitle: "整合技術指標、三大法人籌碼、財報與免 Key 快速診斷。",
+      callouts: [
+        { num: "1", title: "大盤／個股切換與自選標籤", desc: "一鍵在個股與大盤戰情室間切換，快速點選自選清單與本機持股。" },
+        { num: "2", title: "4 秒快速位階診斷列", desc: "濃縮收盤價、52 週高低位階、20/60MA 乖離率、量能比、KD/RSI 與三大法人近 5 日籌碼。" },
+        { num: "3", title: "互動 K 線與還原權息", desc: "支援日／週／月 K、均線、布林通道、未還原／還原切換與 AI 支撐壓力價位線。" },
+        { num: "4", title: "免 Key 本機診斷與 AI 策略", desc: "不用 API Key 也能跑本機快速診斷與免費網頁 AI 對話貼回；離線版亦可自備金鑰或接 Ollama。" }
+      ]
+    },
+    {
+      id: "analysis-market",
+      label: "大盤戰情室",
+      img: "docs/images/guide/05-analysis-market.webp",
+      alt: "大盤戰情室編號說明圖",
+      title: "大盤戰情室：美股風向與法人籌碼",
+      subtitle: "一次掌握加權、櫃買、台指期日夜盤與三大法人動態。",
+      callouts: [
+        { num: "1", title: "美股前夜風向", desc: "即時整理道瓊、標普 500、那斯達克、費城半導體與台積電 ADR 表現。" },
+        { num: "2", title: "三大指數與期貨總覽", desc: "並排顯示加權指數、櫃買指數與台指期近月收盤、成交金額／口數與均線乖離率。" },
+        { num: "3", title: "正逆價差與外資期貨未平倉", desc: "追蹤期現貨價差、權值 vs 櫃買強弱、三大法人現貨買賣超與融資餘額變化。" }
+      ]
+    },
+    {
+      id: "dock-settings",
+      label: "設定與備份",
+      img: "docs/images/guide/06-dock-settings.webp",
+      alt: "底部浮動 Dock 與設定子選單編號說明圖",
+      title: "共用設定選單、金庫與跨平台備份",
+      subtitle: "隨時從任一功能頁底部展開「設定」管理備份、金鑰、風格與版本更新。",
+      callouts: [
+        { num: "1", title: "底部浮動 Dock 跨頁導覽", desc: "快速切換首頁、持股帳務總管與 AI 看盤分析（快捷鍵 Alt+1～Alt+4），且支援跨分頁免重輸密碼。" },
+        { num: "2", title: "七大共用設定項目", desc: "包含備份／匯出（.vault.enc 與 Excel/ODS/CSV/JSON/Markdown）、資安金庫、金鑰與 AI 設定、風格主題（深淺色／紅漲綠跌／密度）、檢查更新、清除與重置及登出。" }
+      ]
+    }
+  ];
+  var activeVisualSceneId = VISUAL_GUIDE_SCENES[0].id;
+  function openGuideLightbox(scene) {
+    const modal = document.getElementById("guideLightboxModal");
+    const img = document.getElementById("guideLightboxImg");
+    const cap = document.getElementById("guideLightboxCaption");
+    if (!modal || !img || !scene) return;
+    img.src = scene.img;
+    img.alt = scene.alt;
+    if (cap) cap.textContent = scene.title;
+    modal.classList.remove("hidden");
+  }
+  function closeGuideLightbox() {
+    document.getElementById("guideLightboxModal")?.classList.add("hidden");
+  }
+  function renderVisualGuide() {
+    const tabsEl = document.getElementById("guideVisualTabs");
+    const bodyEl = document.getElementById("guideVisualBody");
+    if (!tabsEl || !bodyEl) return;
+    const scene = VISUAL_GUIDE_SCENES.find((s) => s.id === activeVisualSceneId) || VISUAL_GUIDE_SCENES[0];
+    tabsEl.innerHTML = VISUAL_GUIDE_SCENES.map(
+      (s) => `<button type="button" role="tab" aria-selected="${s.id === scene.id ? "true" : "false"}" data-guide-scene="${escapeHtml(s.id)}" class="guide-visual-tab${s.id === scene.id ? " is-active" : ""}">${escapeHtml(s.label)}</button>`
+    ).join("");
+    bodyEl.innerHTML = `<button type="button" id="btnGuideVisualZoom" class="guide-visual-img-btn" aria-label="點擊放大檢視介面截圖"><img src="${escapeHtml(scene.img)}" alt="${escapeHtml(scene.alt)}" /><span class="guide-visual-zoom-hint">🔍 點圖放大</span></button><div><h3 class="guide-subsection-title" style="margin: 0 0 6px;">${escapeHtml(scene.title)}</h3><p class="guide-section-sub" style="margin: 0;">${escapeHtml(scene.subtitle)}</p><ul class="guide-visual-callout-list">${scene.callouts.map(
+      (c) => `<li class="guide-visual-callout-item"><span class="guide-visual-num">${escapeHtml(c.num)}</span><div><div class="font-bold text-slate-100" style="font-size: 0.82rem;">${escapeHtml(c.title)}</div><div class="text-xs text-slate-400" style="margin-top: 2px; line-height: 1.55;">${escapeHtml(c.desc)}</div></div></li>`
+    ).join("")}</ul></div>`;
+    tabsEl.querySelectorAll("[data-guide-scene]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeVisualSceneId = btn.dataset.guideScene;
+        renderVisualGuide();
+      });
+    });
+    document.getElementById("btnGuideVisualZoom")?.addEventListener("click", () => openGuideLightbox(scene));
+  }
   function init() {
     renderFooterInfo();
     renderSteps();
+    renderVisualGuide();
     scrollToHashTarget();
+    document.getElementById("btnCloseGuideLightbox")?.addEventListener("click", closeGuideLightbox);
+    const lb = document.getElementById("guideLightboxModal");
+    if (lb) {
+      lb.addEventListener("click", (e) => {
+        if (e.target === lb) closeGuideLightbox();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeGuideLightbox();
+    });
     const reg = getPluginRegistry();
     if (reg && typeof reg.onChange === "function") {
       reg.onChange(() => {

@@ -583,7 +583,7 @@ export function diagnoseFinancials(code, name, closePrice, holding, finRows, rev
       sec2.push(...tableRows);
     }
   } else {
-    sec2.push('- 尚無季度財報數據，請先點「重新抓取」或手動新增季報。');
+    sec2.push('- 尚無季度財報資料，請先點「重新抓取」或手動新增季報。');
   }
   sections.push(sec2.join('\n'));
 
@@ -1363,7 +1363,7 @@ export function diagnoseFundamentalLocal(ctx) {
 
     return {
       outlookObj: {
-        thesis: `【本機數據彙整】${stockCode} ${stockName} 屬「${industry || 'ETF'}」商品，現價 ${close || '--'} 元，52 週位階位於 ${posStr}。${subThesis}（實際選股規則與內扣費用請點上方「證交所 ETF e添富」與「MoneyDJ ETF」核對）。`,
+        thesis: `【本機資料彙整】${stockCode} ${stockName} 屬「${industry || 'ETF'}」商品，現價 ${close || '--'} 元，52 週位階位於 ${posStr}。${subThesis}（實際選股規則與內扣費用請點上方「證交所 ETF e添富」與「MoneyDJ ETF」核對）。`,
         outlook: `目前技術乖離為 20MA ${b20Str}、60MA ${b60Str}；${instTxt}。ETF 表現取決於前十大成分股產業景氣循環與殖利率／折溢價結構，建議同步追蹤籌碼延續性與權重調整日期。`,
         catalysts: sub === 'bond'
           ? `1. 聯準會降息預期升溫與美債殖利率回落。\n2. 配息率維持穩定且匯兌壓力趨緩。\n3. 三大法人連續回補（${instTxt}）。`
@@ -1372,7 +1372,7 @@ export function diagnoseFundamentalLocal(ctx) {
         suggestedTargetPrice: sugTarget,
         suggestedStopLoss: sugStop,
       },
-      modelTag: '本機數據彙整（免 Key）',
+      modelTag: '本機資料彙整（免 Key）',
       updatedAt: todayLocalISO(),
       isLocalDiag: true,
     };
@@ -1392,7 +1392,7 @@ export function diagnoseFundamentalLocal(ctx) {
 
   const qLine = fp.q0
     ? `最新單季 (${fp.q0.period}) 營收 ${fp.q0.revenue} 億、毛利率 ${fp.q0.grossMargin ?? '--'}%、營益率 ${fp.q0.operatingMargin ?? '--'}%、淨利率 ${fp.q0.netMargin ?? '--'}%、EPS ${fp.q0.eps ?? '--'} 元（本益比 ${peStr}）`
-    : '尚無季度財報數據';
+    : '尚無季度財報資料';
 
   // 動態推算合理目標價（不再寫死 close * 1.15）
   let sugTarget = null;
@@ -1455,14 +1455,14 @@ export function diagnoseFundamentalLocal(ctx) {
 
   return {
     outlookObj: {
-      thesis: `【本機數據彙整】${stockCode} ${stockName}（產業：${industry || '未分類'}｜體質評級：${fp.grade} ${fp.gradeLabel}），現價 ${close || '--'} 元、52 週位階 ${posStr}。\n• 營運現況：${revLine}。\n• 獲利與估值：${qLine}。`,
+      thesis: `【本機資料彙整】${stockCode} ${stockName}（產業：${industry || '未分類'}｜體質評級：${fp.grade} ${fp.gradeLabel}），現價 ${close || '--'} 元、52 週位階 ${posStr}。\n• 營運現況：${revLine}。\n• 獲利與估值：${qLine}。`,
       outlook: `${tierOutlook} 目前技術乖離為 20MA ${b20Str}、60MA ${b60Str}；籌碼面 ${instTxt}。建議點擊上方 Goodinfo! / 公開資訊觀測站核對最新法說會展望。`,
       catalysts: catalysts.join('\n'),
       risks: riskList.join('\n'),
       suggestedTargetPrice: sugTarget,
       suggestedStopLoss: sugStop,
     },
-    modelTag: '本機數據彙整（免 Key）',
+    modelTag: '本機資料彙整（免 Key）',
     updatedAt: todayLocalISO(),
     isLocalDiag: true,
   };
@@ -1868,7 +1868,7 @@ export function diagnoseMarketLocal(ctx) {
   if (bridge.available && bridge.holdingCount > 0) {
     const mv = Number(bridge.totalMarketValue) || 0;
     planLines.push(
-      `4. 本機倉位提醒：目前帳務持有 ${bridge.holdingCount} 檔（市值約 NT$ ${mv.toLocaleString('en-US')}），請對照上述 ${recommendedExposureMin}%～${recommendedExposureMax}% 建議水位動態加減碼並檢視弱勢破線標的。`
+      `4. 本機部位提醒：目前帳務持有 ${bridge.holdingCount} 檔（市值約 NT$ ${mv.toLocaleString('en-US')}），請對照上述 ${recommendedExposureMin}%～${recommendedExposureMax}% 建議水位動態加減碼並檢視弱勢破線標的。`
     );
   }
 

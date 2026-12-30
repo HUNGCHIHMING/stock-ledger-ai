@@ -28,10 +28,25 @@ function normalizeUiPrefs(raw) {
   };
 }
 
+function getPrefsStorage() {
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return {
+      storage: globalThis.sessionStorage,
+      key: demo.DEMO_UI_PREFS_KEY || 'twstock_demo_ui_prefs_v1',
+    };
+  }
+  return {
+    storage: globalThis.localStorage,
+    key: UI_PREFS_STORAGE_KEY,
+  };
+}
+
 export function getUiPrefs() {
   try {
-    if (typeof localStorage === 'undefined') return { ...DEFAULT_UI_PREFS };
-    const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    const { storage, key } = getPrefsStorage();
+    if (!storage) return { ...DEFAULT_UI_PREFS };
+    const raw = storage.getItem(key);
     if (!raw) return { ...DEFAULT_UI_PREFS };
     return normalizeUiPrefs(JSON.parse(raw));
   } catch (_) {
@@ -66,8 +81,9 @@ export function saveUiPrefs(patch) {
   const current = getUiPrefs();
   const next = normalizeUiPrefs({ ...current, ...(patch || {}) });
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+    const { storage, key } = getPrefsStorage();
+    if (storage) {
+      storage.setItem(key, JSON.stringify(next));
     }
   } catch (_) {}
   applyUiPrefsToDocument(next);
@@ -78,8 +94,9 @@ export function saveUiPrefs(patch) {
 export function resetUiPrefs() {
   const next = { ...DEFAULT_UI_PREFS };
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+    const { storage, key } = getPrefsStorage();
+    if (storage) {
+      storage.setItem(key, JSON.stringify(next));
     }
   } catch (_) {}
   applyUiPrefsToDocument(next);

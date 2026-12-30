@@ -30,7 +30,7 @@ export function renderGroundingSourcesHtml(sources, searchQueries = []) {
     .join('');
   return `
       <div class="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 space-y-2 text-[11px]">
-        <div class="font-semibold text-sky-300">🌐 Google 聯網引用來源（${safeSources.length}）</div>
+        <div class="font-semibold text-sky-300">🌐 Google 連網引用來源（${safeSources.length}）</div>
         ${qLine}
         <div class="flex flex-wrap gap-1.5">${chips}</div>
       </div>

@@ -94,7 +94,14 @@ import {
   diagnoseMarketLocal,
 } from './local_diag.js';
 
+function getActiveDemoRuntime() {
+  const d = globalThis.TWStockDemo;
+  return d && typeof d.isActive === 'function' && d.isActive() ? d : null;
+}
+
 export async function runTechnicalDecision(ctx) {
+  const demo = getActiveDemoRuntime();
+  if (demo) return demo.getDemoCloudAiResult('tech', ctx);
   const prompt = buildTechnicalPrompt(ctx);
   const res = await callLlmRaw({ prompt, jsonMode: true });
   const parsed = extractJsonObject(res.text);
@@ -108,6 +115,8 @@ export async function runTechnicalDecision(ctx) {
 }
 
 export async function runFinancialAnalysis(ctx, pdfFile = null, extraNote = '', opts = {}) {
+  const demo = getActiveDemoRuntime();
+  if (demo) return demo.getDemoCloudAiResult('financials', ctx);
   const prompt = buildFinancialPrompt(ctx, extraNote);
   const res = await callLlmRaw({
     prompt,
@@ -136,6 +145,14 @@ export async function runFinancialAnalysis(ctx, pdfFile = null, extraNote = '', 
 export async function runFinancialFollowUp(sessionCtx, question) {
   const q = String(question || '').trim();
   if (!q) throw new Error('請輸入要追問的問題');
+  const demo = getActiveDemoRuntime();
+  if (demo) {
+    return demo.getDemoCloudAiResult('fin_followup', {
+      code: sessionCtx?.code || '2330',
+      name: sessionCtx?.name || '',
+      question: q,
+    });
+  }
   const cfg = getEffectiveConfig();
   const messages = [
     { role: 'user', content: String(sessionCtx?.basePrompt || '') },
@@ -169,6 +186,8 @@ export async function runFinancialFollowUp(sessionCtx, question) {
 }
 
 export async function runFundamentalOutlook(ctx) {
+  const demo = getActiveDemoRuntime();
+  if (demo) return demo.getDemoCloudAiResult('outlook', ctx);
   const prompt = buildOutlookPrompt(ctx);
   const res = await callLlmRaw({ prompt, jsonMode: true });
   const parsed = extractJsonObject(res.text);
@@ -182,6 +201,8 @@ export async function runFundamentalOutlook(ctx) {
 }
 
 export async function runMarketAnalysis(ctx) {
+  const demo = getActiveDemoRuntime();
+  if (demo) return demo.getDemoCloudAiResult('market', ctx);
   const prompt = buildMarketPrompt(ctx);
   const res = await callLlmRaw({ prompt, jsonMode: true });
   const parsed = extractJsonObject(res.text);

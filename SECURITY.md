@@ -28,14 +28,18 @@
    - 若於公用或共用電腦使用，請務必在離開前點擊「**立即上鎖**」並關閉分頁。
 
 3. **`file://` 受信任子視窗 IPC 與獨立 Origin `http(s)://` 威脅模型**
-   - 直接雙擊 `file://` 開啟時，為支援跨分頁免重輸密碼，子視窗會與 `window.opener` 進行一次性隨機 nonce 記憶體級交握；僅在受信任的同源／`file://` 關聯視窗下接受，並由接收端以本地密文實際 AES-GCM 解密驗章後才會解鎖。
+   - 直接雙擊 `file://` 開啟時，為支援跨分頁免重輸密碼，子視窗會與 `window.opener` 進行一次性隨機 nonce 記憶體級交握；僅在受信任的同源／`file://` 關聯視窗下接受，並由接收端以本機密文實際 AES-GCM 解密驗章後才會解鎖。
    - 若使用者自行將靜態檔架設於 `http(s)://` 獨立 Origin，請確保啟用 HTTPS 並限制存取來源，避免與不信任的網頁共用同一 Origin（`localStorage` / `sessionStorage` 為 Origin 層級隔離）。
    - 嚴格 CSP 白名單已限制僅能載入本機腳本與樣式，並僅允許連線至清單內公開金融 API 與使用者自選 LLM 端點；禁止外部 CDN script / stylesheet。
 
 4. **唯讀版本檢查與零自我覆寫原則**
    - `index.html` 與 `guide.html` 維持 `connect-src 'none'`（零外連）。
    - `stock.html` 與 `analysis.html` 僅額外放行 `https://api.github.com` 供唯讀查詢最新公開 Release 版號（12 小時快取 + `If-None-Match` ETag，不傳送任何帳務或本機識別資料）。
-   - 所有更新下載連結強制白名單校驗（僅允許目標 Repo 的 `https://github.com/HUNGCHIHMING/stock-ledger-ai/releases` 路徑，由 `src/shared/version.js` 單一設定來源控制），且**絕不自動下載或覆寫本機程式碼**；更新一律由使用者先備份 `.vault.enc` 後手動下載 ZIP（可比對 `checksums.txt` SHA-256）覆蓋更新。
+   - 所有更新下載連結強制白名單驗證（僅允許目標 Repo 的 `https://github.com/HUNGCHIHMING/stock-ledger-ai/releases` 路徑，由 `src/shared/version.js` 單一設定來源控制），且**絕不自動下載或覆寫本機程式碼**；更新一律由使用者先備份 `.vault.enc` 後手動下載 ZIP（可比對 `checksums.txt` SHA-256）覆蓋更新。
 
 5. **金鑰與備份提醒**
    - 匯報 bug 或提交 PR 時，請勿附上真實 `.vault.enc`、緊急救援金鑰檔（`twstock_recovery_kit_*.txt`）、明文匯出備份／交易檔（JSON/CSV/TSV/XLSX/ODS/MD）、API Key 或截圖中的個人資產數字。
+
+6. **線上互動示範版（GitHub Pages）安全隔離**
+   - 線上示範版由 `build_demo_site.mjs` 獨立輸出至 `dist/demo-site/`，與正式離線 Release ZIP 完全分離。
+   - 示範版僅使用純前端模擬金庫與公開／模擬示範資料，且強制鎖定所有 AI API Key 與 FinMind Token 輸入、模型載入與連線測試，避免訪客誤填真實金鑰。

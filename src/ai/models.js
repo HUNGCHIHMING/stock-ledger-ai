@@ -67,7 +67,7 @@ function filterByMainlineWithFallback(prov, list) {
   const suitable = (list || []).filter((item) => item && item.id && isSuitableForStockAnalysis(prov, item.id, item));
   if (!CLOUD_STRICT_PROVS.has(prov)) return suitable;
   const strict = suitable.filter((item) => matchesMainlineGrammar(prov, item.id));
-  // 安全閥 A：廠商大改名導致主線正則篩完為 0 筆時，自動降級為「第 2 層規格門檻＋黑名單」，防選單空白
+  // 安全閥 A：廠商大改名導致主線正規表示式篩完為 0 筆時，自動降級為「第 2 層規格門檻＋黑名單」，防選單空白
   return strict.length > 0 ? strict : suitable;
 }
 

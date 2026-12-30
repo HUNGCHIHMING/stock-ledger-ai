@@ -8,20 +8,20 @@
 **沒有伺服器、不用註冊帳號**，所有資料與金鑰都只存在你自己的電腦裡，並用主密碼加密保護。
 
 <p>
-  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.0.3-2563eb?style=flat-square" /></a>
+  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.1.0-2563eb?style=flat-square" /></a>
   <a href="LICENSE"><img alt="授權" src="https://img.shields.io/badge/授權-Apache--2.0-16a34a?style=flat-square" /></a>
   <a href="#快速開始"><img alt="安裝" src="https://img.shields.io/badge/安裝-免安裝%20雙擊即用-f59e0b?style=flat-square" /></a>
   <a href="#資料安全嗎"><img alt="隱私" src="https://img.shields.io/badge/隱私-資料只留本機-7c3aed?style=flat-square" /></a>
 </p>
 
-[開發初衷](#-開發初衷) · [核心功能](#-核心功能) · [頁面導覽](#-主要頁面) · [AI 三種用法](#-ai-看盤有三種用法) · [快速開始](#-快速開始) · [備份與匯出](#-備份匯出與更新) · [信任邊界](#-信任邊界與已知限制) · [常見問題](#-常見問題)
+[開發初衷](#-開發初衷) · [核心功能](#-核心功能) · [頁面導覽](#-主要頁面) · [AI 三種用法](#-ai-看盤有三種用法) · [線上示範](#-線上互動示範免下載試用) · [快速開始](#-快速開始) · [備份與匯出](#-備份匯出與更新) · [信任邊界](#-信任邊界與已知限制) · [常見問題](#-常見問題)
 
 <br />
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/images/preview-light.png" />
-  <img alt="stock-ledger-ai 畫面預覽" src="docs/images/preview-dark.png" width="70%" />
+  <img alt="stock-ledger-ai 畫面預覽" src="docs/images/preview-dark.png" width="100%" />
 </picture>
 
 </div>
@@ -32,7 +32,7 @@
 
 很多人都有日常記帳的習慣，但往往忽略了為「股票買賣」留下完整的紀錄，時間一長，根本不知道資產到底經歷了哪些變化。過去我習慣用 Excel 手動記錄每一筆交易，但維護繁瑣，也很難一眼掌握整體資產與個股損益。
 
-透過 AI 協作開發，我打造出一套視覺化的看盤與記帳看板，並導入 AI 分析功能，協助自己梳理投資脈絡、釐清操作方向。
+透過 AI 協作開發，我打造出一套視覺化的看盤與記帳看板，並引入 AI 分析功能，協助自己梳理投資脈絡、釐清操作方向。
 
 這是一個「免安裝、沒有作者伺服器、帳務不傳給作者」的純本機工具（查股價、呼叫自備金鑰 AI、唯讀檢查新版時才會直接連線至對應公開服務），希望能分享給同樣在台股市場努力的投資朋友，讓管理資產與覆盤交易變得更輕鬆安心。
 
@@ -46,7 +46,8 @@
 | **📈 互動 K 線與技術圖表** | 支援 1 個月到全歷史區間切換、均線與常用技術指標、以及除權息價格還原檢視，看盤免切來切去。 |
 | **🤖 免金鑰也能看的分析** | 技術面、財報（ETF 自動略過）、基本面展望與大盤戰情室，打開就能自動產生快速重點整理，想更深入再接自己的 AI 帳號。 |
 | **📝 研究筆記與自選清單** | 幫每檔股票記下目標價、停損價、投資論點、催化劑與風險提醒，跟帳務和 K 線放一起管理。 |
-| **📂 跨平台匯入與匯出** | 支援 Excel、Numbers、LibreOffice、CSV、TSV、JSON 批次匯入，自動略過重複交易；也能匯出成 Markdown 放進 Obsidian / Notion。 |
+| **📂 跨平台匯入與匯出** | 支援 Excel、Numbers、LibreOffice、CSV、TSV、JSON 批次匯入，內建「📥 下載範例範本」互動視窗，自動略過重複交易；也能匯出成 Markdown 放進 Obsidian / Notion。 |
+| **🧭 頁內引導與聚光燈導覽** | 內建「`ⓘ 引導`（代入當下真實數字算式）」與「`🎯 導覽`（跨分頁聚光燈教學，涵蓋底部設定選單）」，搭配 `guide.html` 6 張編號介面圖解，新手也能快速上手。 |
 | **🔒 本機加密、隨時帶走** | 所有敏感資料與金鑰都以主密碼加密保存；內建「緊急救援金鑰」，忘了主密碼也能無損救回資料。 |
 
 ---
@@ -58,7 +59,7 @@
 | `index.html` | 首頁入口 | 建立／解鎖／上鎖主密碼、查看版本資訊、一鍵切換各功能頁 |
 | `stock.html` | 持股帳務 | 交易紀錄、當沖、配息、歷史資產曲線、連續月份股利與損益趨勢圖、批次匯入匯出 |
 | `analysis.html` | AI 看盤 | K 線圖、免金鑰快速診斷、雲端或本機 AI 分析、網頁版 AI 貼回視窗 |
-| `guide.html` | 使用說明 | 新手圖文步驟、備份格式對照、第三方套件與公開資料來源清單 |
+| `guide.html` | 使用說明 | 6 張編號介面圖解（點擊可放大）、新手圖文步驟、備份格式對照、第三方套件與公開資料來源清單 |
 
 | 持股帳務 (`stock.html`) | AI 看盤 (`analysis.html`) |
 | :---: | :---: |
@@ -73,9 +74,19 @@
 1. **完全免金鑰 · 內建快速診斷**  
    更新股價、手動重抓或把股票加入自選時，瀏覽器會直接根據技術指標與財報規則產生重點整理，不會覆蓋你原本的手寫筆記。
 2. **完全免金鑰 · 網頁版 AI 貼回**  
-   一鍵複製系統幫你整理好的股票數據提問，貼到你平常在用的免費網頁版 AI，再把回答貼回來解析存檔。
+   一鍵複製系統幫你整理好的股票資料提問，貼到你平常在用的免費網頁版 AI，再把回答貼回來解析存檔。
 3. **自備金鑰 · 直接連線 AI**  
    支援填入自己的 Google Gemini、OpenAI、Anthropic 金鑰，或連線自己電腦跑的 Ollama 模型；金鑰只加密存在你的電腦裡，不會經過任何中介伺服器。
+
+---
+
+## 🌐 線上互動示範（免下載試用）
+
+想先體驗完整介面與操作流程，可直接瀏覽 **[線上互動示範站（GitHub Pages）](https://hungchihming.github.io/stock-ledger-ai/)**：
+
+- **獨立建置、正式版純淨**：示範版由 `build_demo_site.mjs` 獨立打包至 `dist/demo-site/`，正式離線 Release ZIP **完全不含**任何示範模擬程式。
+- **真實歷史快照＋平滑模擬延伸**：台股開盤日盤後由 GitHub Actions 自動更新公開台股歷史收盤快照並建置部署（不產生任何 git commit），超過快照日或來源暫時無法連線時，自動由前端確定性引擎平滑延伸。
+- **金鑰輸入全面停用**：示範版已鎖定所有 API Key 與 FinMind Token 輸入與連線測試，避免誤填真實金鑰。
 
 ---
 
@@ -175,7 +186,7 @@ flowchart LR
 <details>
 <summary><b>我完全沒有買 AI 的 API 金鑰，也能用嗎？</b></summary>
 
-可以。你可以用內建的免金鑰快速診斷，或是用「網頁版 AI 貼回」功能，把系統整理好的數據貼到免費網頁版 AI 問完再貼回來存檔。
+可以。你可以用內建的免金鑰快速診斷，或是用「網頁版 AI 貼回」功能，把系統整理好的資料貼到免費網頁版 AI 問完再貼回來存檔。
 
 </details>
 
@@ -196,8 +207,11 @@ flowchart LR
 ```bash
 npm install               # Windows PowerShell 若被阻擋請改用 npm.cmd
 node build.mjs            # 打包原始碼（支援 --watch）
-npm test                  # 執行隱私檢查、金庫、引擎與端對端測試
-npm run package:release   # 產出發布用壓縮檔與 SHA-256 校驗檔
+npm run build:demo        # 打包獨立線上互動示範版（輸出至 dist/demo-site/）
+npm run demo:fetch-real   # 抓取公開台股歷史快照供本機示範建置使用（不進 Git）
+npm run guide:shots       # 自動化重產 6 張編號介面圖解（docs/images/guide/*.webp）
+npm test                  # 執行隱私稽核、示範版、引導導覽、金庫、引擎與 E2E 測試
+npm run package:release   # 產出發布用壓縮檔與 SHA-256 驗證檔
 ```
 
 </details>
@@ -215,22 +229,24 @@ stock-ledger-ai/
 ├── data.example.js                                            # 範例持股初始資料結構
 ├── update_prices.{bat,ps1,sh,command,py}                      # 跨平台離線更新收盤價腳本
 ├── src/                                                       # 開發用 ESM 原始碼
-│   ├── shared/      # 版本、常數、格式化、介面偏好、唯讀新版檢查、共用金鑰彈窗
+│   ├── shared/      # 版本、常數、格式化、介面偏好、唯讀新版檢查、共用金鑰視窗、頁內引導與導覽
 │   ├── vault/       # WebCrypto 加密金庫、儲存降級、跨分頁續用與自動備份
-│   ├── dock/        # 全站底部導覽列、設定彈窗與多格式匯出／還原
+│   ├── dock/        # 全站底部導覽列、設定視窗與多格式匯出／還原
 │   ├── entry/       # 入口頁（index.html）
 │   ├── guide/       # 新手指引與授權資料來源頁（guide.html）
 │   ├── portfolio/   # 持股帳務引擎、XIRR、淨值重建、除權息推算、ETF 穿透與圖表
-│   ├── data/        # TWSE / TPEX / FinMind / Yahoo / 鉅亨網資料抓取與本地橋接
+│   ├── data/        # TWSE / TPEX / FinMind / Yahoo / 鉅亨網資料抓取與本機橋接
 │   ├── indicators/  # 技術指標（SMA / EMA / BB / MACD / KD / RSI）與快速診斷
 │   ├── ai/          # 多供應商 LLM、動態模型篩選與免金鑰本機規則診斷
-│   └── analysis/    # 個股／大盤 K 線看盤、多供應商快取與網頁 AI 貼回視窗
-├── tests/                                                     # 隱私稽核、單元測試與 Chrome E2E 測試
-├── build.mjs / package_release.mjs                            # esbuild 打包與 Release ZIP 產出腳本
-├── docs/images/                                               # 品牌 Logo 與介面預覽圖
+│   ├── analysis/    # 個股／大盤 K 線看盤、多供應商快取與網頁 AI 貼回視窗
+│   └── demo/        # 獨立線上互動示範模式（僅 build_demo_site.mjs 打包，不進正式 ZIP）
+├── scripts/                                                   # 真實示範快照抓取與自動化介面圖解截圖腳本
+├── tests/                                                     # 隱私稽核、單元測試、示範／導覽驗證與 Chrome E2E 測試
+├── build.mjs / build_demo_site.mjs / package_release.mjs      # esbuild 打包、獨立示範站與 Release ZIP 產出腳本
+├── docs/images/                                               # 品牌 Logo、介面預覽圖與 guide/ 6 張編號介面圖解
 ├── README.md / CHANGELOG.md / SECURITY.md / CONTRIBUTING.md   # 專案說明、更新紀錄、資安政策與貢獻指南
 ├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md                 # Apache 2.0 授權、歸屬免責聲明與第三方套件／資料來源清單
-└── .github/                                                   # GitHub Issue 與 Pull Request 範本
+└── .github/                                                   # GitHub Actions CI / Pages 部署與 Issue / PR 範本
 ```
 
 </details>

@@ -29,6 +29,7 @@
 
     <nav class="guide-toc-nav" aria-label="章節快速導覽">
       <a href="#guideStepsSection" class="guide-toc-pill">🚀 快速上手</a>
+      <a href="#guideVisualTourSection" class="guide-toc-pill">🖼️ 介面圖解</a>
       <a href="#guideBackupCompareSection" class="guide-toc-pill">🔄 備份與跨平台匯出</a>
       <a href="#guideTrustBoundarySection" class="guide-toc-pill">🛡️ 信任邊界與限制</a>
       <a href="#guideInfoFooter" class="guide-toc-pill">⚖️ 版本與授權</a>
@@ -51,11 +52,30 @@
       <div id="guideStepsList" class="guide-steps-grid"></div>
     </section>
 
+    <section id="guideVisualTourSection" class="guide-footer-card">
+      <div class="guide-section-head">
+        <h2 class="guide-section-title">介面功能圖解導覽</h2>
+        <p class="guide-section-sub">先瀏覽六大核心畫面與編號說明；進入功能頁後還可隨時點擊頂部「ⓘ 引導」查看實數算式，或點「🎯 導覽」啟動頁內聚光燈教學。</p>
+      </div>
+      <div id="guideVisualTabs" class="guide-visual-tabs" role="tablist" aria-label="介面圖解情境切換"></div>
+      <div id="guideVisualBody" class="guide-visual-layout"></div>
+    </section>
+
+    <div id="guideLightboxModal" class="guide-lightbox hidden" role="dialog" aria-modal="true" aria-label="放大檢視介面截圖">
+      <div class="guide-lightbox-inner">
+        <div class="flex items-center justify-between gap-3">
+          <span id="guideLightboxCaption" class="text-sm font-semibold text-slate-100"></span>
+          <button type="button" id="btnCloseGuideLightbox" class="entry-btn-secondary">✕ 關閉</button>
+        </div>
+        <img id="guideLightboxImg" src="" alt="" />
+      </div>
+    </div>
+
     <section id="guideBackupCompareSection" class="guide-footer-card">
       <div class="guide-section-head">
         <h2 class="guide-section-title">.vault.enc 加密備份 vs. 明文跨平台匯出對照表</h2>
         <p class="guide-section-sub">
-          系統同時提供「完整加密備份（含 API 金鑰）」與「明文跨平台匯出（不含金鑰）」，請依使用場景選擇合適格式。
+          系統同時提供「完整加密備份（含 API 金鑰）」與「明文跨平台匯出（不含金鑰）」，請依使用情境選擇合適格式。
         </p>
       </div>
       <div class="guide-table-wrap">
@@ -129,7 +149,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3" style="margin-bottom: 18px;">
         <h2 class="guide-section-title" style="margin: 0;">版本資訊、授權聲明與公開資源清單</h2>
         <div class="flex flex-wrap items-center gap-2">
-          <span id="guideFooterVersion" class="pill-badge pill-version">v1.0.3</span>
+          <span id="guideFooterVersion" class="pill-badge pill-version">v1.1.0</span>
           <span id="guideFooterBuildDate" class="pill-badge font-mono">最後編譯：--</span>
           <span id="guideFooterAuthor" class="pill-badge">開發者：Alan</span>
           <a id="guideFooterRepo" href="https://github.com/HUNGCHIHMING/stock-ledger-ai" target="_blank" rel="noopener noreferrer" class="pill-badge font-mono" style="text-decoration: none;">GitHub Repo ↗</a>

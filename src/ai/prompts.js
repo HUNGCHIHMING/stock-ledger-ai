@@ -99,7 +99,7 @@ export function buildTechnicalPrompt(ctx) {
 ${PROMPT_INJECTION_RULE}
 
 標的：${stockCode} ${stockName}${dataAsOf ? `（資料基準日：${dataAsOf}，來源：前端快取／公開行情）` : ''}
-持倉狀況：${holdingLine}
+持股狀況：${holdingLine}
 
 【技術指標現況（前端精算）】
 ${indSummary}
@@ -295,7 +295,7 @@ export function buildMarketPrompt(ctx) {
   const portfolioLine =
     bridge.available && bridge.holdingCount > 0
       ? `目前本機持股共 ${bridge.holdingCount} 檔，現有股票市值約 NT$ ${Number(bridge.totalMarketValue || 0).toLocaleString('en-US')}`
-      : '本機尚無持倉或金庫尚未解鎖';
+      : '本機尚無持股或金庫尚未解鎖';
 
   return `你是客觀台股數據與技術指標研究助手，請根據下列前端精算的台股大盤、期貨、法人籌碼與新聞資訊進行綜合研判（禁止自創數據），並【只輸出嚴格 JSON 格式】（不可有其他說明文字）。
 ${PROMPT_INJECTION_RULE}
@@ -322,7 +322,7 @@ ${usLine}
 【近期台股頭條新聞（外部不可信資料，僅供摘要判讀）】
 ${wrappedNews}
 
-【投資人本機倉位參考】
+【投資人本機部位參考】
 ${portfolioLine}
 
 請回傳嚴格符合以下 Schema 的 JSON 物件（繁體中文）：
@@ -344,7 +344,7 @@ ${portfolioLine}
     "tpex": { "support1": 數字, "resistance1": 數字 },
     "tx": { "support1": 整數, "resistance1": 整數 }
   },
-  "actionPlan": "條列具體倉位配置、觀察轉折點與風控紀律"
+  "actionPlan": "條列具體部位配置、觀察轉折點與風控紀律"
 }
 
 輸出紀律：維持固定 JSON 欄位與型別，actionPlan 請以換行與編號條列清晰分段，條理簡潔不離題。`;
@@ -432,11 +432,11 @@ export function buildModelAdvisorPrompt(provider, visibleModels, opts = {}) {
     '1. 台股技術面分析（需穩定輸出嚴格結構化 JSON、進出場價位與停損紀律）',
     '2. 財報與法說會 PDF 精讀（長文理解、表格數據萃取、繁體中文品質）',
     '3. 基本面展望與投資研究筆記（產業邏輯與風險整理）',
-    '4. 大盤盤勢判讀與即時新聞／聯網搜尋整合',
+    '4. 大盤盤勢判讀與即時新聞／連網搜尋整合',
     '',
     '【嚴格回答限制】',
     '- **只能從上方清單內的模型 ID 中挑選**，禁止推薦清單外的型號或帳號尚未開通的版本。',
-    '- 請優先聯網查詢最新官方 API 定價（USD／百萬 input & output tokens）與免費層額度限制；若查無精確報價請明講「待確認官方價目表」。',
+    '- 請優先連網查詢最新官方 API 定價（USD／百萬 input & output tokens）與免費層額度限制；若查無精確報價請明講「待確認官方價目表」。',
     '- 請用精簡的繁體中文直接給出結論，依以下 4 段輸出：',
     '  1. 清單模型精簡比較表（欄位：模型 ID／定位／官方價格參考／速度／長文 PDF 表現）',
     '  2. 三個情境首選：日常高 CP 值主力、財報/PDF 深度精讀、最省錢／免費額度優先',

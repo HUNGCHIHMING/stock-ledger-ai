@@ -35,14 +35,27 @@
 
       <div class="flex flex-wrap items-center gap-2">
         <!-- 成本計算法雙模式切換 -->
-        <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" role="group" aria-label="成本計算法">
-          <button id="btnCostAvg" type="button" data-cost-mode="avg" class="px-2.5 py-1.5 rounded-md font-medium transition">移動平均</button>
-          <button id="btnCostFifo" type="button" data-cost-mode="fifo" class="px-2.5 py-1.5 rounded-md font-medium transition">FIFO 先進先出</button>
+        <div class="inline-flex items-center gap-1">
+          <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" role="group" aria-label="成本計算法">
+            <button id="btnCostAvg" type="button" data-cost-mode="avg" class="px-2.5 py-1.5 rounded-md font-medium transition">移動平均</button>
+            <button id="btnCostFifo" type="button" data-cost-mode="fifo" class="px-2.5 py-1.5 rounded-md font-medium transition">FIFO 先進先出</button>
+          </div>
+          <button type="button" class="tw-guide-badge" data-guide-badge="cost-mode" aria-label="查看成本計算法差異">i</button>
         </div>
 
         <button id="btnFetchPrices" type="button" title="開啟頁面時已自動抓取庫存最新價並記錄今日淨值快照；點此可於盤中手動重新更新"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition">
           <span>⚡ 更新股價並快照</span>
+        </button>
+
+        <button id="btnToggleGuideMode" type="button" aria-pressed="false" title="開啟後各指標旁會出現 ⓘ，點開即顯示代入真實數字的算式"
+          class="guide-toggle-btn">
+          ⓘ 引導
+        </button>
+
+        <button id="btnStartPageTour" type="button" title="啟動互動聚光燈導覽，逐一介紹本頁核心功能"
+          class="guide-toggle-btn">
+          🎯 導覽
         </button>
       </div>
     </div>
@@ -82,6 +95,7 @@
             <div class="flex items-center gap-2.5 flex-wrap">
               <h2 class="text-base font-bold">資產總淨值與累積獲利走勢圖</h2>
               <span id="mddBadge" class="text-xs px-2.5 py-0.5 rounded-full border font-medium tabular-nums">最大回撤 --</span>
+              <button type="button" class="tw-guide-badge" data-guide-badge="nav-mdd" aria-label="查看最大回撤計算方式">i</button>
             </div>
             <p id="navChartSubtitle" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">結合歷年淨值紀錄與後續淨值快照（右軸可疊加歷史回撤 %）</p>
           </div>
@@ -106,12 +120,13 @@
 
       <!-- 圖表 2 & 圖表 4 -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- 圖表 2: 持倉配置比例 -->
+        <!-- 圖表 2: 持股配置比例 -->
         <div class="lg:col-span-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm flex flex-col">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
               <div class="flex items-center gap-2 flex-wrap">
-                <h2 class="text-base font-bold">目前持倉配置比例</h2>
+                <h2 class="text-base font-bold">目前持股配置比例</h2>
+                <button type="button" class="tw-guide-badge" data-guide-badge="alloc-lookthrough" aria-label="查看 ETF 穿透計算方式">i</button>
                 <button id="btnOpenEtfWeights" type="button" class="hidden text-[11px] px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-sky-400 transition">⚙ ETF 成分股比例</button>
               </div>
               <p id="allocSubtitle" class="text-xs text-slate-500 dark:text-slate-400">持股市值與資金配置結構</p>
@@ -225,7 +240,7 @@
         </div>
 
         <p class="text-xs text-slate-500 dark:text-slate-400">
-          提示：點擊「現價」數字可直接修改並即時重算；點擊任一股票列開啟交易明細與配息抽屜，或點「📈 看盤」一鍵跳轉 AI 技術分析系統。
+          提示：點擊「現價」數字可直接修改並即時重算；點擊任一股票列開啟交易明細與配息抽屜，或點「📈 看盤」一鍵前往 AI 技術分析系統。
         </p>
 
         <div class="overflow-x-auto">
@@ -328,7 +343,7 @@
                 <button id="btnDtBatchPaste" type="button" title="直接讀取剪貼簿（純本機解析，不經任何雲端連結或 API）" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-semibold transition">📋 從剪貼簿貼上</button>
               </div>
               <div class="flex items-center gap-1.5">
-                <a id="btnOpenDtExamples" href="./example/" target="_blank" rel="noopener" title="開啟專案 example/ 範例資料夾，自選 .xlsx / .xls / .ods / .numbers / .csv / .tsv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700">📂 開啟範例資料夾</a>
+                <button id="btnOpenDtExamples" type="button" title="一鍵下載空白或含示範資料的 .xlsx / .ods / .xls / .numbers / .csv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 font-medium transition">📥 下載範例範本</button>
               </div>
             </div>
             <div>
@@ -578,7 +593,7 @@
                 <button id="btnTxBatchPaste" type="button" title="直接讀取剪貼簿（純本機解析，不經任何雲端連結或 API）" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 font-semibold transition">📋 從剪貼簿貼上</button>
               </div>
               <div class="flex items-center gap-1.5">
-                <a id="btnOpenTxExamples" href="./example/" target="_blank" rel="noopener" title="開啟專案 example/ 範例資料夾，自選 .xlsx / .xls / .ods / .numbers / .csv / .tsv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700">📂 開啟範例資料夾</a>
+                <button id="btnOpenTxExamples" type="button" title="一鍵下載空白或含示範資料的 .xlsx / .ods / .xls / .numbers / .csv / .json 範本" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 font-medium transition">📥 下載範例範本</button>
               </div>
             </div>
             <div>

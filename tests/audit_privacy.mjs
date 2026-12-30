@@ -200,6 +200,11 @@ const genericRules = [
     re: /corsproxy\.io|allorigins\.win|codetabs\.com/i,
     skipMd: true,
   },
+  {
+    name: 'Personal Gmail address leak',
+    re: /[A-Za-z0-9._%+-]+@gmail\.com\b/i,
+    skipSelf: true,
+  },
 ];
 
 // 4. 自動偵測並合併本機 private/privacy_rules.local.json 嚴格黑名單與私有目錄清潔目標
@@ -411,7 +416,7 @@ for (const rel of trackedFiles) {
   if (ext === '.bat' || ext === '.ps1') {
     assert(content.includes('\r\n'), `${rel} MUST use CRLF line endings`);
     assert(!content.replace(/\r\n/g, '').includes('\n'), `${rel} MUST NOT contain bare LF line endings`);
-  } else if (LF_EXTS.has(ext) || base === '.gitattributes' || base === '.gitignore') {
+  } else if (LF_EXTS.has(ext) || base === '.gitattributes' || base === '.gitignore' || base === 'NOTICE') {
     assert(!content.includes('\r\n'), `${rel} MUST use LF line endings (not CRLF)`);
   }
 }

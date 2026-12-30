@@ -4,7 +4,7 @@
 
 ## 一、本專案授權與聲明
 
-- **授權條款**：[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) — Copyright 2026 Alan (`alan210@gmail.com`)（詳見根目錄 `LICENSE` 與 `NOTICE`）
+- **授權條款**：[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) — Copyright 2026 Alan (https://github.com/HUNGCHIHMING/stock-ledger-ai)（詳見根目錄 `LICENSE` 與 `NOTICE`）
 - **AI 協助開發聲明**：由開發者主導架構設計、需求規格制定、功能審核與實測驗證，並由 AI 協助程式碼撰寫、重構最佳化與自動化測試建置。
 - **金融與資安免責聲明**：本專案僅供個人投資帳務紀錄、技術指標計算與學習研究參考，不構成投資建議或買賣邀約；交易風險自負，請妥善保管主密碼與 `.vault.enc` 加密備份檔。
 
@@ -27,7 +27,7 @@
 | FinMind API (`api.finmindtrade.com`) | 台股歷史日 K、月營收、季報、除權息、法人、融資融券、大盤資料、`USStockPrice`（美股主要指數／TSM ADR）與 `TaiwanStockNews`（個股新聞） | 需遵循 FinMind 官方服務條款與呼叫限額；使用者可自備免費／付費 Token（加密存於本機金庫） |
 | Yahoo Finance (`query1.finance.yahoo.com`) | 備援 OHLCV / 報價（歷史 K 線／美股指數／收盤價備援） | 非官方公開介面，可能隨時變動或限流，僅作個人研究備援 |
 | 鉅亨網 Cnyes (`ess.api.cnyes.com` / `ws.api.cnyes.com`) | 股價備援與財經新聞資訊 | 依鉅亨網使用條款，僅供個人即時查閱，禁止商業轉載 |
-| Google 新聞搜尋外連（不直接抓 RSS） | 個股／大盤新聞搜尋外連（點擊另開原站搜尋頁） | 僅提供外部搜尋跳轉連結，不直接抓取 RSS；新聞版權歸各媒體所有 |
+| Google 新聞搜尋外連（不直接抓 RSS） | 個股／大盤新聞搜尋外連（點擊另開原站搜尋頁） | 僅提供外部搜尋連結，不直接抓取 RSS；新聞版權歸各媒體所有 |
 | Google Gemini API (`generativelanguage.googleapis.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 Google Gemini API 條款；免費方案額度極低，容易達到速率上限 |
 | OpenAI API (`api.openai.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 OpenAI API 條款；依個人帳務計費 |
 | Anthropic API (`api.anthropic.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 Anthropic API 條款；依個人帳務計費 |

@@ -1584,7 +1584,7 @@
     const aList = [...fin.annual || []].sort((a, b) => a.period > b.period ? -1 : 1);
     if (qList.length === 0 && aList.length === 0) {
       return `【${stock.code} ${stock.name} 本機財報體質診斷】
-目前尚無財報／季報數據，請先點擊「🔄 線上同步季報」或手動補錄季報後再執行診斷。`;
+目前尚無財報／季報資料，請先點擊「🔄 線上同步季報」或手動補錄季報後再執行診斷。`;
     }
     const lines = [];
     lines.push(`【${stock.code} ${stock.name} 本機財報體質診斷（${todayLocalISO()}）】`);
@@ -2101,6 +2101,10 @@
       }
     }
     async function fetchFinmindDailyClose(code, startDate, endDate, token = "") {
+      const demo = globalThis.TWStockDemo;
+      if (demo && typeof demo.isActive === "function" && demo.isActive()) {
+        return demo.getHistCloseSeries(code, startDate, endDate);
+      }
       const params = new URLSearchParams({
         dataset: "TaiwanStockPrice",
         data_id: code,
@@ -2147,6 +2151,8 @@
       }, 450);
     }
     async function maybeAutoBackfillHistoricalNav(reason = "boot") {
+      const demo = globalThis.TWStockDemo;
+      if (demo && typeof demo.isActive === "function" && demo.isActive()) return;
       const Vault = ctx2.getVault();
       if (!Vault || !Vault.isUnlocked()) return;
       const appData2 = ctx2.getAppData();
@@ -2363,6 +2369,16 @@
     }
   }
   async function fetchMarketSymbolDict(opts = {}) {
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === "function" && demo.isActive()) {
+      const demoEntries = typeof demo.getSymbolDict === "function" ? demo.getSymbolDict() : [];
+      if (demoEntries.length > 0) registerDynamicStocks(demoEntries, true);
+      return {
+        count: demoEntries.length,
+        compact: demoEntries.length > 0 ? exportCompactDict() : "",
+        source: "demo"
+      };
+    }
     const token = String(opts && opts.token || "").trim();
     const entriesMap = /* @__PURE__ */ new Map();
     try {
@@ -3020,7 +3036,20 @@
     "借券費",
     "融資利息"
   ];
+  var TX_TEMPLATE_SAMPLE_ROWS = [
+    ["2026-06-15", "2330", "台積電", "個股", "TWSE", "買進", 1050, 1e3, 0.18, 20, "否", "", "", "", "", "", "", "", "", "", "", ""],
+    ["2026-06-20", "2330", "台積電", "個股", "TWSE", "賣出", 1120, 500, 0.18, 20, "否", "", "", "", "", "", "", "", "", "", "", ""],
+    ["2026-07-02", "0050", "元大台灣50", "ETF", "TWSE", "買進", 192.5, 2e3, 0.18, 20, "否", "", "", "", "", "", "", "", "", "", "", ""],
+    ["2026-07-10", "2317", "鴻海", "個股", "TWSE", "賣出", 215, 1e3, 0.18, 20, "是", "", "", "", "", "", "", "", "", "", "", ""],
+    ["2026-08-18", "2330", "台積電", "個股", "TWSE", "配息", "", "", "", "", "", "", "", 4500, 0, 10, "", "", "", "", "", ""],
+    ["2026-09-05", "2454", "聯發科", "個股", "TWSE", "配股", "", 50, "", "", "", "", "", "", "", "", 0, "", "", "", "", ""]
+  ];
   var DT_TEMPLATE_HEADERS = ["交易日期", "股票代號", "股名", "當沖淨損益", "已含於個股明細", "備註"];
+  var DT_TEMPLATE_SAMPLE_ROWS = [
+    ["2026-07-03", "2330", "台積電", 4200, "否", "早盤突破加碼當沖"],
+    ["2026-07-10", "2317", "鴻海", -1850, "是", "已含於個股明細減半稅"],
+    ["2026-07-15", "0050", "元大台灣50", 2600, "否", "獨立當沖紀錄"]
+  ];
   function csvCell(v) {
     let s = String(v ?? "");
     if (/^[\t\r ]*[=+\-@]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
@@ -3037,6 +3066,30 @@
       if (Array.isArray(r)) lines.push(r.map(csvCell).join(","));
     }
     return "\uFEFF" + lines.join("\r\n");
+  }
+  function downloadTemplateCsv(filename, headers, sampleRows) {
+    const csvContent = buildCsvWithBom(headers, sampleRows);
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  function downloadTemplateXlsx(filename, sheetName, headers, sampleRows, guideRows, showToast2) {
+    const XLSX = globalThis.XLSX;
+    if (typeof XLSX === "undefined") {
+      if (typeof showToast2 === "function") showToast2("SheetJS 元件未載入，改以下載 CSV 範本", "warn");
+      downloadTemplateCsv(filename.replace(/\.xlsx$/i, ".csv"), headers, sampleRows);
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([headers, ...sampleRows]), sheetName);
+    if (guideRows && guideRows.length) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guideRows), "欄位說明");
+    }
+    XLSX.writeFile(wb, filename);
   }
   var MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
   var MAX_SHEET_ROWS = 20001;
@@ -3240,7 +3293,7 @@
           showToast2(`已從剪貼簿貼上並解析（${label || "純文字"}）`, "info");
         } catch (_) {
           textEl.focus();
-          showToast2("瀏覽器未授權直接讀取剪貼簿，請在輸入框按 Ctrl+V（macOS ⌘+V）貼上，貼上後將自動解析。", "info");
+          showToast2("瀏覽器未授權直接讀取剪貼簿，請在輸入欄按 Ctrl+V（macOS ⌘+V）貼上，貼上後將自動解析。", "info");
         }
       });
     }
@@ -3421,11 +3474,86 @@
         showToast2(`已成功批次匯入 ${rows.length} 筆交易明細！`, "success");
       }
     }, showToast2);
-    document.getElementById("btnOpenDtExamples")?.addEventListener("click", () => {
-      showToast2("已開啟 example/ 範例資料夾，請選擇欲使用的格式檔", "info");
+    function closeExampleTemplatesModal() {
+      document.getElementById("exampleTemplatesModal")?.classList.add("hidden");
+    }
+    function ensureExampleTemplatesModal() {
+      let modal = document.getElementById("exampleTemplatesModal");
+      if (modal) return modal;
+      modal = document.createElement("div");
+      modal.id = "exampleTemplatesModal";
+      modal.className = "hidden fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs";
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.setAttribute("aria-label", "下載批次匯入範例範本");
+      modal.innerHTML = '<div class="w-full max-w-xl rounded-2xl bg-[#0f172a] border border-slate-700 shadow-2xl overflow-hidden text-xs text-slate-100"><div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3"><div><h3 id="exampleTemplatesModalTitle" class="text-base font-bold">📥 下載範例範本</h3><p class="text-[11px] text-slate-400 mt-0.5">點擊即可直接下載檔案（相容 Excel / LibreOffice / Mac Numbers / Google Sheets）</p></div><button type="button" id="btnCloseExampleTemplatesModal" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700">✕</button></div><div id="exampleTemplatesModalBody" class="p-5 space-y-4"></div><div class="px-5 py-3 border-t border-slate-800 bg-slate-900/60 text-[11px] text-slate-400 leading-relaxed">💡 瀏覽器基於安全限制無法直接喚起作業系統檔案總管；離線正式版的所有範本檔案也同步放在解壓目錄下的 <span class="font-mono text-sky-300">example/</span> 子資料夾中。</div></div>';
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeExampleTemplatesModal();
+      });
+      modal.querySelector("#btnCloseExampleTemplatesModal")?.addEventListener("click", closeExampleTemplatesModal);
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !modal.classList.contains("hidden")) closeExampleTemplatesModal();
+      });
+      return modal;
+    }
+    function openExampleTemplatesModal(mode = "tx") {
+      const isDt = mode === "dt";
+      const base = isDt ? "day_trading" : "individual_stock_trading";
+      const modal = ensureExampleTemplatesModal();
+      const titleEl = modal.querySelector("#exampleTemplatesModalTitle");
+      const bodyEl = modal.querySelector("#exampleTemplatesModalBody");
+      if (titleEl) {
+        titleEl.textContent = isDt ? "📥 下載當沖紀錄範例範本" : "📥 下載交易明細範例範本";
+      }
+      const blankFormats = [
+        { ext: "xlsx", label: "Excel (.xlsx)", cls: "bg-sky-600 hover:bg-sky-500 text-white" },
+        { ext: "csv", label: "CSV (UTF-8 BOM)", cls: "bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40" },
+        { ext: "ods", label: "LibreOffice (.ods)", cls: "bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100" },
+        { ext: "xls", label: "舊版 Excel (.xls)", cls: "bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100" },
+        { ext: "numbers", label: "Mac Numbers", cls: "bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100" },
+        { ext: "json", label: "JSON (.json)", cls: "bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100" }
+      ];
+      const sampleFormats = [
+        { ext: "xlsx", label: "示範資料 (.xlsx)" },
+        { ext: "ods", label: "示範資料 (.ods)" },
+        { ext: "csv", label: "示範資料 (.csv)" },
+        { ext: "json", label: "示範資料 (.json)" }
+      ];
+      if (bodyEl) {
+        bodyEl.innerHTML = '<div class="space-y-2"><div class="font-semibold text-slate-200">1. 空白標準範本（直接填入自己的紀錄）</div><div class="grid grid-cols-2 sm:grid-cols-3 gap-2">' + blankFormats.map((f) => {
+          const fname = `${base}.${f.ext}`;
+          if (f.ext === "xlsx" || f.ext === "csv") {
+            return `<button type="button" data-gen-template="${isDt ? "dt" : "tx"}:${f.ext}" class="px-3 py-2 rounded-lg font-semibold text-center transition ${f.cls}">${escapeHtml(f.label)}</button>`;
+          }
+          return `<a href="./example/${encodeURIComponent(fname)}" download="${escapeHtml(fname)}" class="px-3 py-2 rounded-lg font-semibold text-center transition block ${f.cls}">${escapeHtml(f.label)}</a>`;
+        }).join("") + '</div></div><div class="space-y-2 pt-2 border-t border-slate-800"><div class="font-semibold text-slate-200">2. 含多筆示範資料的完整範例（測試批次匯入用）</div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">' + sampleFormats.map((f) => {
+          const fname = `${base}_example.${f.ext}`;
+          return `<a href="./example/${encodeURIComponent(fname)}" download="${escapeHtml(fname)}" class="px-2.5 py-2 rounded-lg font-medium text-center bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition block">${escapeHtml(f.label)}</a>`;
+        }).join("") + "</div></div>";
+        bodyEl.querySelectorAll("[data-gen-template]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const [kind, ext] = String(btn.dataset.genTemplate || "").split(":");
+            if (kind === "dt") {
+              if (ext === "csv") downloadTemplateCsv("day_trading.csv", DT_TEMPLATE_HEADERS, DT_TEMPLATE_SAMPLE_ROWS);
+              else downloadTemplateXlsx("day_trading.xlsx", "當沖紀錄", DT_TEMPLATE_HEADERS, DT_TEMPLATE_SAMPLE_ROWS, null, showToast2);
+            } else {
+              if (ext === "csv") downloadTemplateCsv("individual_stock_trading.csv", TX_TEMPLATE_HEADERS, TX_TEMPLATE_SAMPLE_ROWS);
+              else downloadTemplateXlsx("individual_stock_trading.xlsx", "交易明細", TX_TEMPLATE_HEADERS, TX_TEMPLATE_SAMPLE_ROWS, null, showToast2);
+            }
+            showToast2(`已下載 ${kind === "dt" ? "當沖紀錄" : "交易明細"} ${ext.toUpperCase()} 標準範本`, "success");
+          });
+        });
+      }
+      modal.classList.remove("hidden");
+    }
+    document.getElementById("btnOpenDtExamples")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openExampleTemplatesModal("dt");
     });
-    document.getElementById("btnOpenTxExamples")?.addEventListener("click", () => {
-      showToast2("已開啟 example/ 範例資料夾，請選擇欲使用的格式檔", "info");
+    document.getElementById("btnOpenTxExamples")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openExampleTemplatesModal("tx");
     });
   }
 
@@ -3445,7 +3573,7 @@
     const text = await fetchWithTimeout(targetUrl, timeoutMs);
     const json = JSON.parse(text);
     if (validator(json)) return { data: json, source: "直連官方" };
-    throw new Error("官方端點回傳格式不符或尚無數據");
+    throw new Error("官方端點回傳格式不符或尚無資料");
   }
   var VALID_STOCK_CODE_RE = /^[0-9A-Z._-]{1,12}$/;
   var MAX_OFFLINE_PRICE_FILE_BYTES = 15 * 1024 * 1024;
@@ -3663,6 +3791,15 @@
       const targetStocks = holdingCodes.size > 0 ? appData2.stocks.filter((s) => holdingCodes.has(s.code)) : [...appData2.stocks];
       if (!targetStocks.length) {
         return maybeRefreshEmptySnap();
+      }
+      const demo = globalThis.TWStockDemo;
+      if (demo && typeof demo.isActive === "function" && demo.isActive()) {
+        const rDemo = demo.getLatestPrices(targetStocks);
+        const applied = applyPriceMap(rDemo.map, "示範模擬收盤價", rDemo.prevMap, { autoSnapshot: true, isAuto, forceSnapshot });
+        if (!isAuto && typeof ctx2.showToast === "function") {
+          ctx2.showToast("示範模式：已套用內建模擬收盤價（正式離線版支援即時報價）。", "info");
+        }
+        return { ...applied, skipped: false, failed: false };
       }
       isFetchingPrices = true;
       const origHtml = btn ? btn.innerHTML : "";
@@ -3918,9 +4055,9 @@
   }
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.3";
-  var APP_VERSION_NUM = "1.0.3";
-  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
+  var APP_VERSION = "v1.1.0";
+  var APP_VERSION_NUM = "1.1.0";
+  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -4272,7 +4409,7 @@
       ["自有淨入金", toFixedNum(s.totalNetCapitalIn || 0, 0), "累計增資減資淨額"],
       ["投入股市總資金", toFixedNum(s.totalBuyCost, 0), "累計買進投入成本（含手續費）"],
       ["賣股與配息拿回", toFixedNum(s.totalSellAndDiv, 0), "累計賣出交割與實領配息"],
-      ["現有股票淨權益", toFixedNum(s.totalStockValue, 0), "目前持倉帳面淨值（已扣融資/加回融券權益）"],
+      ["現有股票淨權益", toFixedNum(s.totalStockValue, 0), "目前持股帳面淨值（已扣融資/加回融券權益）"],
       ["總資產淨值", toFixedNum(s.totalNav, 0), "整體投資組合總淨值"],
       ["扣除借款與增資後純獲利", toFixedNum(s.netProfitAfterLoan, 0), "淨值扣除剩餘借款與自有淨入金後純獲利"],
       ["整體報酬率", toPctNum(s.overallRoi), "單位：%"],
@@ -4941,10 +5078,24 @@
       fontScale: VALID_FONT_SCALES.has(src.fontScale) ? src.fontScale : DEFAULT_UI_PREFS.fontScale
     };
   }
+  function getPrefsStorage() {
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === "function" && demo.isActive()) {
+      return {
+        storage: globalThis.sessionStorage,
+        key: demo.DEMO_UI_PREFS_KEY || "twstock_demo_ui_prefs_v1"
+      };
+    }
+    return {
+      storage: globalThis.localStorage,
+      key: UI_PREFS_STORAGE_KEY
+    };
+  }
   function getUiPrefs() {
     try {
-      if (typeof localStorage === "undefined") return { ...DEFAULT_UI_PREFS };
-      const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+      const { storage: storage2, key } = getPrefsStorage();
+      if (!storage2) return { ...DEFAULT_UI_PREFS };
+      const raw = storage2.getItem(key);
       if (!raw) return { ...DEFAULT_UI_PREFS };
       return normalizeUiPrefs(JSON.parse(raw));
     } catch (_) {
@@ -4977,8 +5128,9 @@
     const current = getUiPrefs();
     const next = normalizeUiPrefs({ ...current, ...patch || {} });
     try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+      const { storage: storage2, key } = getPrefsStorage();
+      if (storage2) {
+        storage2.setItem(key, JSON.stringify(next));
       }
     } catch (_) {
     }
@@ -5034,6 +5186,320 @@
     return () => {
       window.removeEventListener("twstock-ui-prefs-change", handler);
     };
+  }
+
+  // src/shared/guide_tour.js
+  function renderGuideBadgeHtml(key, label = "查看此項目計算方式") {
+    return `<button type="button" class="tw-guide-badge" data-guide-badge="${escapeHtml(key)}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">i</button>`;
+  }
+  function getDockSafeBottom() {
+    try {
+      const raw = getComputedStyle(document.documentElement).getPropertyValue("--dock-height");
+      const h = parseFloat(raw);
+      if (Number.isFinite(h) && h > 0) return Math.ceil(h) + 28;
+    } catch (_) {
+    }
+    return 96;
+  }
+  function createPageGuideController(config = {}) {
+    const getFormulaEntry = typeof config.getFormulaEntry === "function" ? config.getFormulaEntry : () => null;
+    const steps = Array.isArray(config.steps) ? config.steps : [];
+    const onStop = typeof config.onStop === "function" ? config.onStop : null;
+    const toggleBtnId = config.toggleBtnId || "btnToggleGuideMode";
+    const tourBtnId = config.tourBtnId || "btnStartPageTour";
+    let guideModeOn = false;
+    let activePopoverKey = "";
+    let tourRunning = false;
+    let tourIdx = -1;
+    let tourTransitionId = 0;
+    let popoverEl = null;
+    let backdropEl = null;
+    let highlightEl = null;
+    let cardEl = null;
+    function ensurePopover() {
+      if (popoverEl && document.body.contains(popoverEl)) return popoverEl;
+      popoverEl = document.createElement("div");
+      popoverEl.id = "twGuideFormulaPopover";
+      popoverEl.className = "tw-guide-popover hidden";
+      popoverEl.setAttribute("role", "dialog");
+      popoverEl.setAttribute("aria-live", "polite");
+      document.body.appendChild(popoverEl);
+      return popoverEl;
+    }
+    function hidePopover() {
+      if (popoverEl) popoverEl.classList.add("hidden");
+      activePopoverKey = "";
+    }
+    function showPopoverForButton(btn) {
+      if (!btn) return;
+      const key = String(btn.dataset.guideBadge || "").trim();
+      if (!key) return;
+      if (activePopoverKey === key && popoverEl && !popoverEl.classList.contains("hidden")) {
+        hidePopover();
+        return;
+      }
+      const entry = getFormulaEntry(key);
+      if (!entry) return;
+      const pop = ensurePopover();
+      const lines = Array.isArray(entry.formulaLines) ? entry.formulaLines : [];
+      const formulaHtml = lines.length ? `<div class="tw-guide-formula-box">${lines.map((line) => `<div class="tw-guide-formula-line">${escapeHtml(line)}</div>`).join("")}</div>` : "";
+      const tipHtml = entry.tip ? `<div class="tw-guide-tip">💡 ${escapeHtml(entry.tip)}</div>` : "";
+      pop.innerHTML = `<div class="tw-guide-popover-head"><div class="tw-guide-popover-title">${escapeHtml(entry.title || "計算說明")}</div><button type="button" class="tw-guide-close-btn" data-guide-close="1" aria-label="關閉說明">✕</button></div><div class="tw-guide-popover-summary">${escapeHtml(entry.summary || "")}</div>` + formulaHtml + tipHtml;
+      pop.classList.remove("hidden");
+      activePopoverKey = key;
+      pop.querySelector("[data-guide-close]")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hidePopover();
+      });
+      const rect = btn.getBoundingClientRect();
+      const popW = pop.offsetWidth || 320;
+      const popH = pop.offsetHeight || 160;
+      const pad = 12;
+      const safeBottom = getDockSafeBottom();
+      const maxY = Math.max(pad, window.innerHeight - safeBottom - popH);
+      let left = rect.left + rect.width / 2 - popW / 2;
+      left = Math.max(pad, Math.min(window.innerWidth - popW - pad, left));
+      let top = rect.bottom + 10;
+      if (top > maxY) {
+        top = rect.top - popH - 10;
+      }
+      top = Math.max(pad, Math.min(maxY, top));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+    function syncToggleBtnUi() {
+      const btn = document.getElementById(toggleBtnId);
+      if (!btn) return;
+      btn.classList.toggle("is-active", guideModeOn);
+      btn.setAttribute("aria-pressed", guideModeOn ? "true" : "false");
+      btn.textContent = guideModeOn ? "ⓘ 引導中" : "ⓘ 引導";
+    }
+    function toggleGuideMode(forceState) {
+      guideModeOn = typeof forceState === "boolean" ? forceState : !guideModeOn;
+      document.documentElement.classList.toggle("guide-mode-on", guideModeOn);
+      syncToggleBtnUi();
+      if (!guideModeOn) hidePopover();
+      return guideModeOn;
+    }
+    function ensureTourDom() {
+      if (!backdropEl || !document.body.contains(backdropEl)) {
+        backdropEl = document.createElement("div");
+        backdropEl.id = "twTourBackdrop";
+        backdropEl.className = "tw-tour-backdrop hidden";
+        document.body.appendChild(backdropEl);
+      }
+      if (!highlightEl || !document.body.contains(highlightEl)) {
+        highlightEl = document.createElement("div");
+        highlightEl.id = "twTourHighlight";
+        highlightEl.className = "tw-tour-highlight hidden";
+        document.body.appendChild(highlightEl);
+      }
+      if (!cardEl || !document.body.contains(cardEl)) {
+        cardEl = document.createElement("div");
+        cardEl.id = "twTourCard";
+        cardEl.className = "tw-tour-card hidden";
+        cardEl.setAttribute("role", "dialog");
+        cardEl.setAttribute("aria-modal", "true");
+        document.body.appendChild(cardEl);
+      }
+    }
+    function isElementVisible(el) {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const st = getComputedStyle(el);
+      return st.display !== "none" && st.visibility !== "hidden" && st.opacity !== "0";
+    }
+    function positionTourElements(targetEl) {
+      if (!tourRunning || !targetEl || !highlightEl || !cardEl) return;
+      const rect = targetEl.getBoundingClientRect();
+      const pad = 6;
+      const hlLeft = Math.max(4, rect.left - pad);
+      const hlTop = Math.max(4, rect.top - pad);
+      const hlRight = Math.min(window.innerWidth - 4, rect.right + pad);
+      const hlBottom = Math.min(window.innerHeight - 4, rect.bottom + pad);
+      const hlW = Math.max(24, hlRight - hlLeft);
+      const hlH = Math.max(24, hlBottom - hlTop);
+      highlightEl.style.left = `${Math.round(hlLeft)}px`;
+      highlightEl.style.top = `${Math.round(hlTop)}px`;
+      highlightEl.style.width = `${Math.round(hlW)}px`;
+      highlightEl.style.height = `${Math.round(hlH)}px`;
+      const cardW = Math.min(360, window.innerWidth - 24);
+      cardEl.style.width = `${cardW}px`;
+      const cardH = cardEl.offsetHeight || 190;
+      const safeBottom = getDockSafeBottom();
+      const minY = 12;
+      const maxY = Math.max(minY, window.innerHeight - safeBottom - cardH);
+      let left = hlLeft + hlW / 2 - cardW / 2;
+      left = Math.max(12, Math.min(window.innerWidth - cardW - 12, left));
+      const spaceBelow = window.innerHeight - safeBottom - hlBottom - 14;
+      const spaceAbove = hlTop - 14 - minY;
+      let top;
+      if (spaceBelow >= cardH) {
+        top = hlBottom + 12;
+      } else if (spaceAbove >= cardH) {
+        top = hlTop - cardH - 12;
+      } else {
+        top = Math.round((window.innerHeight - safeBottom - cardH) / 2);
+      }
+      top = Math.max(minY, Math.min(maxY, top));
+      cardEl.style.left = `${Math.round(left)}px`;
+      cardEl.style.top = `${Math.round(top)}px`;
+    }
+    function stopTour() {
+      if (tourIdx >= 0 && tourIdx < steps.length && typeof steps[tourIdx].afterHide === "function") {
+        try {
+          steps[tourIdx].afterHide();
+        } catch (_) {
+        }
+      }
+      if (onStop) {
+        try {
+          onStop();
+        } catch (_) {
+        }
+      }
+      tourTransitionId++;
+      tourRunning = false;
+      tourIdx = -1;
+      backdropEl?.classList.add("hidden");
+      highlightEl?.classList.add("hidden");
+      cardEl?.classList.add("hidden");
+    }
+    function resolveCurrentTarget() {
+      if (tourIdx < 0 || tourIdx >= steps.length) return null;
+      const step = steps[tourIdx];
+      const el = document.querySelector(step.selector);
+      return el && isElementVisible(el) ? el : null;
+    }
+    async function renderTourStep(idx, dir = 1) {
+      if (tourIdx >= 0 && tourIdx < steps.length && typeof steps[tourIdx].afterHide === "function") {
+        try {
+          steps[tourIdx].afterHide();
+        } catch (_) {
+        }
+      }
+      const myId = ++tourTransitionId;
+      if (!steps.length) {
+        stopTour();
+        return;
+      }
+      let cur = idx;
+      while (cur >= 0 && cur < steps.length) {
+        const step = steps[cur];
+        if (typeof step.beforeShow === "function") {
+          try {
+            await step.beforeShow();
+          } catch (_) {
+          }
+        }
+        await new Promise((r) => setTimeout(r, 120));
+        if (myId !== tourTransitionId || !tourRunning) return;
+        const targetEl = document.querySelector(step.selector);
+        if (targetEl && isElementVisible(targetEl)) {
+          tourIdx = cur;
+          try {
+            targetEl.scrollIntoView({ behavior: "auto", block: "center" });
+          } catch (_) {
+          }
+          await new Promise((r) => setTimeout(r, 60));
+          if (myId !== tourTransitionId || !tourRunning) return;
+          ensureTourDom();
+          backdropEl.classList.remove("hidden");
+          highlightEl.classList.remove("hidden");
+          cardEl.classList.remove("hidden");
+          const isFirst = tourIdx === 0;
+          const isLast = tourIdx === steps.length - 1;
+          cardEl.innerHTML = `<div class="tw-tour-head"><span class="tw-tour-step-pill">步驟 ${tourIdx + 1} / ${steps.length}</span><button type="button" class="tw-guide-close-btn" data-tour-action="close" aria-label="結束導覽">✕</button></div><h3 class="tw-tour-title">${escapeHtml(step.title || "")}</h3><p class="tw-tour-body">${escapeHtml(step.body || "")}</p>` + (step.tip ? `<div class="tw-guide-tip">💡 ${escapeHtml(step.tip)}</div>` : "") + `<div class="tw-tour-actions"><button type="button" class="tw-tour-btn" data-tour-action="prev" ${isFirst ? "disabled" : ""}>← 上一步</button>` + (isLast ? '<button type="button" class="tw-tour-btn is-primary" data-tour-action="close">完成導覽</button>' : '<button type="button" class="tw-tour-btn is-primary" data-tour-action="next">下一步 →</button>') + "</div>";
+          cardEl.querySelectorAll("[data-tour-action]").forEach((b) => {
+            b.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const act = b.dataset.tourAction;
+              if (act === "close") stopTour();
+              else if (act === "prev" && tourIdx > 0) renderTourStep(tourIdx - 1, -1);
+              else if (act === "next") renderTourStep(tourIdx + 1, 1);
+            });
+          });
+          positionTourElements(targetEl);
+          return;
+        }
+        cur += dir >= 0 ? 1 : -1;
+      }
+      stopTour();
+    }
+    function startTour() {
+      if (!steps.length) return false;
+      hidePopover();
+      ensureTourDom();
+      tourRunning = true;
+      renderTourStep(0, 1);
+      return true;
+    }
+    function bindEvents2() {
+      document.getElementById(toggleBtnId)?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleGuideMode();
+      });
+      document.getElementById(tourBtnId)?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startTour();
+      });
+      document.addEventListener("click", (e) => {
+        const badge = e.target.closest?.("[data-guide-badge]");
+        if (badge) {
+          e.preventDefault();
+          e.stopPropagation();
+          showPopoverForButton(badge);
+          return;
+        }
+        if (popoverEl && !popoverEl.classList.contains("hidden") && !popoverEl.contains(e.target)) {
+          hidePopover();
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (tourRunning) stopTour();
+          else if (activePopoverKey) hidePopover();
+          return;
+        }
+        if (!tourRunning) return;
+        if (e.key === "ArrowRight" && tourIdx < steps.length - 1) {
+          e.preventDefault();
+          renderTourStep(tourIdx + 1, 1);
+        } else if (e.key === "ArrowLeft" && tourIdx > 0) {
+          e.preventDefault();
+          renderTourStep(tourIdx - 1, -1);
+        }
+      });
+      window.addEventListener("resize", () => {
+        if (tourRunning) {
+          const el = resolveCurrentTarget();
+          if (el) positionTourElements(el);
+        }
+      });
+      window.addEventListener(
+        "scroll",
+        () => {
+          if (tourRunning) {
+            const el = resolveCurrentTarget();
+            if (el) positionTourElements(el);
+          }
+        },
+        true
+      );
+    }
+    bindEvents2();
+    syncToggleBtnUi();
+    const api = {
+      start: startTour,
+      stop: stopTour,
+      toggleGuideMode,
+      isGuideModeOn: () => guideModeOn,
+      isTourRunning: () => tourRunning
+    };
+    globalThis.TWStock = globalThis.TWStock || {};
+    globalThis.TWStock.Tour = api;
+    return api;
   }
 
   // src/portfolio/etf_lookthrough.js
@@ -5566,7 +6032,7 @@
           applyParsedText(text || "");
         } catch (_) {
           if (msgEl) {
-            msgEl.textContent = "瀏覽器未允許直接讀取剪貼簿，請點進下方輸入框按 Ctrl+V 貼上，再點「解析並帶入」。";
+            msgEl.textContent = "瀏覽器未允許直接讀取剪貼簿，請點進下方輸入欄按 Ctrl+V 貼上，再點「解析並帶入」。";
             msgEl.className = "text-[11px] text-amber-400";
           }
           document.getElementById("etfWeightsPasteInput")?.focus();
@@ -5651,25 +6117,25 @@
       const creditSub = hasCredit ? ` ｜ <span class="${mrCls}">整戶維持率 ${mrPct ? mrPct + "%" : "--"}${mrPct && Number(mrPct) < 130 ? " 追繳" : ""}</span>` : "";
       const kpiCards = [
         {
-          title: "現有持倉帳面淨權益",
+          title: `現有持股帳面淨權益 ${renderGuideBadgeHtml("kpi-equity", "查看淨權益算式")}`,
           value: `$${fmtInt2(s.totalStockValue)}`,
           valueCls: "",
           sub: `目前持有 ${s.holdingCount} 檔標的（已扣預估稅費與融資負債）${creditSub}`
         },
         {
-          title: "累計總收益（已實現＋未實現）",
+          title: `累計總收益（已實現＋未實現） ${renderGuideBadgeHtml("kpi-pnl", "查看累計總收益算式")}`,
           value: fmtSigned2(s.totalCombinedPnl),
           valueCls: pnlClass2(s.totalCombinedPnl),
           sub: `已實現含息 <span class="${pnlClass2(s.totalRealizedPnl)}">${fmtSigned2(s.totalRealizedPnl)}</span> ｜ 未實現 <span class="${pnlClass2(s.totalUnrealizedPnl)}">${fmtSigned2(s.totalUnrealizedPnl)}</span>`
         },
         {
-          title: "整體投資報酬率",
+          title: `整體投資報酬率 ${renderGuideBadgeHtml("kpi-roi", "查看報酬率算式")}`,
           value: fmtPct2(s.overallRoi, 2, true),
           valueCls: pnlClass2(s.overallRoi),
           sub: `累計繳款 $${fmtInt2(s.totalBankPayments)} ＋ 餘款 $${fmtInt2(s.latestLoanBalance)}${capText}（股利 $${fmtInt2(s.totalDividends)}）`
         },
         {
-          title: '整體股票 XIRR 年化 <button type="button" class="help-tip-btn" data-help-tip="xirr-portfolio" aria-label="什麼是 XIRR">?</button>',
+          title: `整體股票 XIRR 年化 <button type="button" class="help-tip-btn" data-help-tip="xirr-portfolio" aria-label="什麼是 XIRR">?</button> ${renderGuideBadgeHtml("kpi-xirr", "查看 XIRR 實數說明")}`,
           value: fmtPct2(s.stockXirr, 2, true),
           valueCls: pnlClass2(s.stockXirr),
           sub: `自有資金 XIRR：<span class="font-semibold ${pnlClass2(s.equityXirr)}">${fmtPct2(s.equityXirr, 2, true)}</span>`
@@ -8305,6 +8771,8 @@
       if (statusEl) statusEl.textContent = `正在查詢 ${codes.length} 檔標的之歷年除權息資料...`;
       renderRows();
       const token = getFinmindToken();
+      const demo = globalThis.TWStockDemo;
+      const isDemoMode = Boolean(demo && typeof demo.isActive === "function" && demo.isActive());
       const stockMap = new Map((appData2.stocks || []).map((s) => [String(s.code || "").trim().toUpperCase(), s]));
       let webOk = 0;
       let fallbackLocal = 0;
@@ -8314,6 +8782,15 @@
           const code = codes[cursor++];
           const startDate = txByCode.get(code) || "2015-01-01";
           const st = stockMap.get(code);
+          if (isDemoMode) {
+            if (st && st.dividendInfo && Array.isArray(st.dividendInfo.history) && st.dividendInfo.history.length > 0) {
+              lastRawByCode[code] = st.dividendInfo.history;
+              fallbackLocal++;
+            } else {
+              lastRawByCode[code] = [];
+            }
+            continue;
+          }
           try {
             const params = new URLSearchParams({
               dataset: "TaiwanStockDividend",
@@ -8349,7 +8826,7 @@
       isFetching = false;
       recomputeFromCache();
       if (statusEl) {
-        statusEl.textContent = `已完成 ${codes.length} 檔查詢（線上 FinMind ${webOk} 檔${fallbackLocal ? `、回退本地股利紀錄 ${fallbackLocal} 檔` : ""}）。`;
+        statusEl.textContent = isDemoMode ? `示範模式：已使用內建離線歷年除權息資料完成 ${codes.length} 檔推算。` : `已完成 ${codes.length} 檔查詢（線上 FinMind ${webOk} 檔${fallbackLocal ? `、回退本機股利紀錄 ${fallbackLocal} 檔` : ""}）。`;
       }
     }
     function closeModal() {
@@ -8765,7 +9242,7 @@
     updateSegmentedButtons();
     tables.populateStockDatalistAndCategoryFilter();
     const lastSnap = appData.navSnapshots.length ? appData.navSnapshots[appData.navSnapshots.length - 1].date : "--";
-    document.getElementById("headerMetaSubtitle").innerHTML = `最新快照：<span class="font-mono">${escapeHtml(lastSnap)}</span> ｜ 目前持倉：<span class="font-semibold">${latestSummary.holdingCount}</span> 檔 ｜ 成本模式：<span class="text-sky-500 font-semibold">${uiState.costMethod === "avg" ? "移動平均" : "FIFO"}</span> ｜ 快捷鍵：<kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">/</kbd> 搜尋 <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">N</kbd> 記帳`;
+    document.getElementById("headerMetaSubtitle").innerHTML = `最新快照：<span class="font-mono">${escapeHtml(lastSnap)}</span> ｜ 目前持股：<span class="font-semibold">${latestSummary.holdingCount}</span> 檔 ｜ 成本模式：<span class="text-sky-500 font-semibold">${uiState.costMethod === "avg" ? "移動平均" : "FIFO"}</span> ｜ 快捷鍵：<kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">/</kbd> 搜尋 <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">N</kbd> 記帳`;
     renderCurrentTab();
     if (uiState.drawerCode) drawer.renderDrawerContent();
   }
@@ -8974,6 +9451,150 @@
     applyTheme();
     bindEvents();
     registerDockHooks();
+    createPageGuideController({
+      getFormulaEntry: (key) => {
+        const s = latestSummary || {};
+        const methodLabel = uiState.costMethod === "fifo" ? "FIFO 先進先出" : "移動平均法";
+        const totalEquityIn = (Number(s.totalBankPayments) || 0) + (Number(s.latestLoanBalance) || 0) + (Number(s.totalNetCapitalIn) || 0);
+        if (key === "kpi-equity") {
+          const mrText = s.overallMaintenanceRatio !== null && s.overallMaintenanceRatio !== void 0 ? `${(s.overallMaintenanceRatio * 100).toFixed(1)}%` : "目前無融資／融券";
+          return {
+            title: "現有持股帳面淨權益",
+            summary: "代表目前所有持股依最新收盤價換算後的淨值（已扣除預估賣出稅費與融資借款負債）。",
+            formulaLines: [
+              `目前持股淨權益 = $${fmtInt(s.totalStockValue || 0)}（${s.holdingCount || 0} 檔持股）`,
+              `融資餘額負債 = $${fmtInt(s.totalMarginLoan || 0)}`,
+              `整戶維持率 = ${mrText}`
+            ],
+            tip: "點擊「⚡ 更新股價並快照」可更新今日最新收盤價與淨值紀錄。"
+          };
+        }
+        if (key === "kpi-pnl") {
+          return {
+            title: "累計總收益（已實現＋未實現）",
+            summary: "加總所有歷史賣出損益、現金股利以及目前仍持有部位的帳面浮動損益。",
+            formulaLines: [
+              `已實現含息 = ${fmtSigned(s.totalRealizedPnl || 0)}（含股利 $${fmtInt(s.totalDividends || 0)}）`,
+              `帳面未實現 = ${fmtSigned(s.totalUnrealizedPnl || 0)}`,
+              `合計 = ${fmtSigned(s.totalCombinedPnl || 0)}`
+            ],
+            tip: `目前採用「${methodLabel}」計算未實現與已實現成本，可在頂部隨時切換比較。`
+          };
+        }
+        if (key === "kpi-roi") {
+          return {
+            title: "整體投資報酬率",
+            summary: "累計總收益相對於總投入資金（銀行繳款＋餘款＋自有增資）的百分比報酬。",
+            formulaLines: [
+              `總投入基底 = 繳款 $${fmtInt(s.totalBankPayments || 0)} + 餘款 $${fmtInt(s.latestLoanBalance || 0)} + 增資 $${fmtInt(s.totalNetCapitalIn || 0)} = $${fmtInt(totalEquityIn)}`,
+              `整體報酬率 = ${fmtSigned(s.totalCombinedPnl || 0)} ÷ $${fmtInt(totalEquityIn)} ≈ ${fmtPct(s.overallRoi, 2, true)}`
+            ],
+            tip: "若分批投入時間差距大，建議同時參考「XIRR 年化報酬率」更能反映時間價值。"
+          };
+        }
+        if (key === "kpi-xirr") {
+          return {
+            title: "整體股票 / 自有資金 XIRR 年化",
+            summary: "將不同日期的每筆買進、賣出、配息與目前淨值，折算為等效年化報酬率。",
+            formulaLines: [
+              `整體股票 XIRR = ${fmtPct(s.stockXirr, 2, true)}（股票現金流）`,
+              `自有資金 XIRR = ${fmtPct(s.equityXirr, 2, true)}（含借款／增資）`
+            ],
+            tip: "當自有資金 XIRR 高於股票 XIRR，代表槓桿資金的投資效率高於借款利率成本。"
+          };
+        }
+        if (key === "cost-mode") {
+          return {
+            title: "成本計算法：移動平均 vs FIFO",
+            summary: "僅改變已實現與未實現的成本分攤口徑，不影響總資產淨值與累計總收益。",
+            formulaLines: [
+              `目前模式：${methodLabel}`,
+              "移動平均：每次買進更新加權均價",
+              "FIFO 先進先出：賣出優先扣除最早買進批號"
+            ],
+            tip: "切換後所有 KPI、排行圖與明細抽屜會即時重算，不修改原始交易紀錄。"
+          };
+        }
+        if (key === "nav-mdd") {
+          const mddTxt = document.getElementById("mddBadge")?.textContent?.trim() || "最大回撤 --";
+          return {
+            title: "區間最大回撤（MDD）",
+            summary: "衡量選定區間內，資產淨值從歷史最高峰跌落至後續波谷的最大百分比跌幅。",
+            formulaLines: [
+              `目前顯示：${mddTxt}`,
+              "MDD = (波谷淨值 − 前期高峰淨值) ÷ 前期高峰淨值"
+            ],
+            tip: "勾選「疊加回撤曲線」可同時觀察回撤深度與修復時間。"
+          };
+        }
+        if (key === "alloc-lookthrough") {
+          return {
+            title: "持股配置與 ETF 穿透曝險",
+            summary: "切換「穿透 ETF」模式後，系統會依 ETF 成分股權重把間接持股拆回個股合併計算。",
+            formulaLines: [
+              `目前持股檔數：${s.holdingCount || 0} 檔`,
+              "單股實質曝險 = 直接持股市值 + Σ(ETF 市值 × 該股權重)"
+            ],
+            tip: "可點擊「⚙ ETF 成分股比例」自行更新或貼上各檔 ETF 最新權重。"
+          };
+        }
+        return null;
+      },
+      steps: [
+        {
+          selector: "#kpiGrid",
+          title: "四大核心資產指標與維持率",
+          body: "這裡彙總您目前的持股淨權益、累計總收益、整體報酬率與 XIRR 年化報酬；若有融資融券部位也會同步顯示整戶維持率。",
+          tip: "點擊頂部「ⓘ 引導」可隨時查看每個數字代入真實帳務後的算式。",
+          beforeShow: () => switchTab("dashboard")
+        },
+        {
+          selector: "#btnFetchPrices",
+          title: "一鍵更新股價與快照",
+          body: "可即時同步最新收盤價並記錄當日淨值快照；左側切換器也能在「移動平均」與「FIFO 先進先出」間即時比對損益。",
+          beforeShow: () => switchTab("dashboard")
+        },
+        {
+          selector: "#chartNavHistory",
+          title: "資產淨值與最大回撤走勢",
+          body: "檢視總資產淨值、扣除借款餘款後的純獲利曲線，並可切換 3M / 6M / 1Y / 3Y / ALL 或疊加歷史回撤百分比。",
+          beforeShow: () => switchTab("dashboard")
+        },
+        {
+          selector: "#chartAllocation",
+          title: "持股配置與 ETF 穿透分析",
+          body: "除了依個股、類別與含現金檢視，還能切換「穿透 ETF」算出您實際對單一權值股的集中度風險。",
+          beforeShow: () => switchTab("dashboard")
+        },
+        {
+          selector: "#tab-stocks",
+          title: "股票總表與個股明細抽屜",
+          body: "支援依分類、關鍵字篩選與排序；點擊任一標的列即可打開抽屜檢視交易明細、筆記與「除權息自動推算」。",
+          beforeShow: () => switchTab("stocks")
+        },
+        {
+          selector: "#tab-ledger",
+          title: "新增交易、批次匯入與範本下載",
+          body: "支援單筆買賣／融資券／配息配股與 Excel / CSV / ODS 批次匯入，亦可直接點「📥 下載範例範本」取得空白或示範檔。",
+          beforeShow: () => switchTab("ledger")
+        },
+        {
+          selector: "#twDockSettingsMenu .dock-submenu-panel",
+          title: "共用設定選單與加密備份",
+          body: "集中管理 7 大功能：備份／匯出（.vault.enc 與跨平台 Excel/ODS/CSV/JSON/Markdown）、資安金庫（主密碼與救援金鑰）、金鑰與 AI 設定、風格主題（深淺色／紅漲綠跌／密度）、檢查更新、清除重置與登出。",
+          tip: "導覽結束後可隨時點底部「設定」開啟，或點頂部「🎯 導覽」重播。",
+          beforeShow: () => {
+            globalThis.TWStock?.Dock?.openSubmenu?.();
+          },
+          afterHide: () => {
+            globalThis.TWStock?.Dock?.closeSubmenu?.();
+          }
+        }
+      ],
+      onStop: () => {
+        globalThis.TWStock?.Dock?.closeSubmenu?.();
+      }
+    });
     tables.toggleTxFormVisibility();
     switchTab("dashboard");
     recomputeAndRenderAll();

@@ -1,6 +1,6 @@
 {
   "name": "stock-ledger-ai",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,9 @@
   "scripts": {
     "build": "node build.mjs",
     "build:watch": "node build.mjs --watch",
+    "build:demo": "node build_demo_site.mjs",
+    "demo:fetch-real": "node scripts/fetch_demo_real_data.mjs",
+    "guide:shots": "node scripts/capture_guide_shots.mjs",
     "package:release": "node package_release.mjs",
     "test:privacy": "node tests/audit_privacy.mjs",
     "test:updater": "node tests/verify_updater.mjs",
@@ -15,7 +18,9 @@
     "test:engine": "node tests/verify_engine.mjs",
     "test:analysis": "node tests/verify_analysis_engine.mjs",
     "test:e2e": "node tests/e2e_suite.mjs",
-    "test": "node tests/audit_privacy.mjs && node tests/verify_updater.mjs && node tests/verify_vault.mjs && node tests/verify_engine.mjs && node tests/verify_analysis_engine.mjs && node tests/e2e_suite.mjs"
+    "test:demo": "node tests/verify_demo.mjs",
+    "test:guide": "node tests/verify_guide_tour.mjs",
+    "test": "node tests/audit_privacy.mjs && node tests/verify_updater.mjs && node tests/verify_vault.mjs && node tests/verify_engine.mjs && node tests/verify_analysis_engine.mjs && node tests/e2e_suite.mjs && node tests/verify_demo.mjs && node tests/verify_guide_tour.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

@@ -524,7 +524,7 @@ try {
     assert(entryCheck.href.includes('index.html'), 'First open must stay on index.html without auto-redirect');
     assert.strictEqual(entryCheck.title, '台股資產日誌 · AI 分析', 'index.html title must be updated');
     assert.strictEqual(entryCheck.hasLogoSvg, true, 'index.html must show inline brand SVG logo');
-    assert(entryCheck.footerVer.includes('v1.0.3') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
+    assert(entryCheck.footerVer.includes('v1.1.0') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
     assert.strictEqual(entryCheck.footerLinkHref, 'guide.html#guideInfoFooter', 'index.html footer link must jump straight to #guideInfoFooter');
     assert.strictEqual(entryCheck.hasGridHint, false, 'index.html must not render removed #entryGridHint');
     assert.strictEqual(entryCheck.panelGuideLinks, 0, 'index.html vault panel must not render redundant guide link');
@@ -570,13 +570,13 @@ try {
     assert.strictEqual(guideCheck.backText, '← 首頁', 'guide.html back button must say ← 首頁');
     assert.strictEqual(guideCheck.hasCompleteBtn, false, 'guide.html must not render removed bottom CTA button');
     assert.strictEqual(guideCheck.hasTopBadges, false, 'guide.html must not render removed top badge row');
-    assert.strictEqual(guideCheck.footerVersion, 'v1.0.3', 'guide.html footer must show version v1.0.3');
+    assert.strictEqual(guideCheck.footerVersion, 'v1.1.0', 'guide.html footer must show version v1.1.0');
     assert(/\d{4}-\d{2}-\d{2}/.test(guideCheck.footerBuild || ''), 'guide.html footer must show build date');
     assert(!guideCheck.footerText.includes('THIRD_PARTY_LICENSES.md'), 'guide.html must not show THIRD_PARTY_LICENSES.md hint');
     assert(guideCheck.licenseGridText.includes('Apache License 2.0'), 'guide.html license card must show Apache License 2.0');
     assert(!guideCheck.licenseGridText.includes('MIT License'), 'guide.html license card must not show MIT License');
     assert(guideCheck.licenseLinks.includes('https://www.apache.org/licenses/LICENSE-2.0'), 'guide.html license card must link to Apache 2.0');
-    assert(guideCheck.footerText.includes('Alan') && !guideCheck.footerText.includes('alan210@gmail.com'), 'guide.html footer must show author without exposing personal email');
+    assert(guideCheck.footerText.includes('Alan') && !/[A-Za-z0-9._%+-]+@gmail\.com/i.test(guideCheck.footerText), 'guide.html footer must show author without exposing personal email');
     assert(guideCheck.svgCount >= 4, 'guide.html must render inline SVG icons for steps');
     assert.strictEqual(guideCheck.pluginStepCount, 0, 'Public pure mode guide.html must have 0 plugin steps');
     assert.strictEqual(guideCheck.vendorRows, 5, 'guide.html must list 5 third-party libraries');
@@ -1717,7 +1717,7 @@ try {
     const allSpanText = await cdp.evalJS(`document.getElementById('headerStockSub')?.textContent || ''`);
     assert(allSpanText.includes('2015-01-05'), `ALL backfill must reach 2015-01-05, got: ${allSpanText}`);
 
-    // 點擊「還原」驗證前復權徽章與標籤，再切回「未還原」
+    // 點擊「還原」驗證前還原徽章與標籤，再切回「未還原」
     await cdp.evalJS(`document.querySelector('.price-mode-btn[data-price-mode="adj"]').click()`);
     for (let i = 0; i < 40; i++) {
       const adjReady = await cdp.evalJS(`Boolean(document.getElementById('priceModeAdjBadge'))`);
@@ -1766,8 +1766,8 @@ try {
     assert.strictEqual(autoLoadDiag.hasOutlookLocal, true, 'Initial stock load must auto-run outlook local diagnosis');
     assert.strictEqual(autoLoadDiag.dirtyCount, 0, 'Auto local diagnosis must be silent (dirtyCount === 0)');
     assert(autoLoadDiag.techMeta.includes('本機技術快診'), `Initial render must show auto local tech diag, got: ${autoLoadDiag.techMeta}`);
-    assert(autoLoadDiag.noteThesisVault.includes('本機數據彙整'), `Fresh stock must auto-populate outlook note in Vault, got: ${autoLoadDiag.noteThesisVault}`);
-    assert(autoLoadDiag.noteThesisDom.includes('本機數據彙整'), `Opening analysis tab must render auto-populated outlook note, got: ${autoLoadDiag.noteThesisDom}`);
+    assert(autoLoadDiag.noteThesisVault.includes('本機資料彙整'), `Fresh stock must auto-populate outlook note in Vault, got: ${autoLoadDiag.noteThesisVault}`);
+    assert(autoLoadDiag.noteThesisDom.includes('本機資料彙整'), `Opening analysis tab must render auto-populated outlook note, got: ${autoLoadDiag.noteThesisDom}`);
 
     // Manual force reload must preserve cloud activeProvider, protect manual outlook notes, and NOT bump dirtyCount
     const forceDiagCheck = await cdp.evalJS(`(async function(){
@@ -2075,7 +2075,7 @@ try {
     await cdp.evalJS(`(document.getElementById('btnWebSrcGemini').click(), true)`);
 
     await cdp.evalJS(`(document.querySelector('[data-panel-tab="analysis"]').click(), document.getElementById('btnLocalOutlookDiag').click(), true)`);
-    assert(await cdp.evalJS(`document.getElementById('noteThesis').value.includes('本機數據彙整')`), 'Local outlook diag should populate notes');
+    assert(await cdp.evalJS(`document.getElementById('noteThesis').value.includes('本機資料彙整')`), 'Local outlook diag should populate notes');
 
     // No-key interception -> Gemini Web & ChatGPT Web separated cache pills
     await cdp.evalJS(`(document.querySelector('[data-panel-tab="tech"]').click(), document.getElementById('btnRunTechAi').click(), true)`);
@@ -2353,7 +2353,7 @@ try {
       document.getElementById('formKeyConfig').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       const afterDock = JSON.parse(window.TWStockVault.getItem('tw_stock_ai_config_v1') || '{}');
 
-      // 從 analysis.bundle.js 內的 #btnGeminiWebGoKeyModal 重開，切換聯網搜尋後直接儲存（未重填金鑰）
+      // 從 analysis.bundle.js 內的 #btnGeminiWebGoKeyModal 重開，切換連網搜尋後直接儲存（未重填金鑰）
       document.getElementById('btnGeminiWebGoKeyModal').click();
       const chkSearch = document.getElementById('cfgGeminiSearchGrounding');
       if (chkSearch) chkSearch.checked = true;

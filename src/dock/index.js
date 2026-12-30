@@ -469,7 +469,8 @@ function createFloatingDock() {
     bindGlobalListeners();
     handleUrlOpenSettings();
     const curPath = getCurrentPathNorm();
-    if (curPath.endsWith('/stock.html') || curPath.endsWith('/analysis.html')) {
+    const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
+    if (!isDemoMode && (curPath.endsWith('/stock.html') || curPath.endsWith('/analysis.html'))) {
       updateCtrl.startAutoCheck();
     }
   }
@@ -480,6 +481,7 @@ function createFloatingDock() {
       pageHooks = { ...pageHooks, ...(nextHooks || {}) };
     },
     openSettings,
+    openSubmenu,
     closeSubmenu,
     refreshIndicator: () => positionIndicator(),
   };
@@ -491,6 +493,7 @@ globalThis.TWStock = globalThis.TWStock || {};
 globalThis.TWStock.Dock = {
   registerPageHooks: dockInstance.registerPageHooks,
   openSettings: dockInstance.openSettings,
+  openSubmenu: dockInstance.openSubmenu,
   closeSubmenu: dockInstance.closeSubmenu,
   refreshIndicator: dockInstance.refreshIndicator,
 };

@@ -890,7 +890,7 @@ function createBatchImportController(cfg, showToast) {
         showToast(`已從剪貼簿貼上並解析（${label || '純文字'}）`, 'info');
       } catch (_) {
         textEl.focus();
-        showToast('瀏覽器未授權直接讀取剪貼簿，請在輸入框按 Ctrl+V（macOS ⌘+V）貼上，貼上後將自動解析。', 'info');
+        showToast('瀏覽器未授權直接讀取剪貼簿，請在輸入欄按 Ctrl+V（macOS ⌘+V）貼上，貼上後將自動解析。', 'info');
       }
     });
   }
@@ -1087,10 +1087,118 @@ export function bindBatchImportControllers(ctx) {
     },
   }, showToast);
 
-  document.getElementById('btnOpenDtExamples')?.addEventListener('click', () => {
-    showToast('已開啟 example/ 範例資料夾，請選擇欲使用的格式檔', 'info');
+  function closeExampleTemplatesModal() {
+    document.getElementById('exampleTemplatesModal')?.classList.add('hidden');
+  }
+
+  function ensureExampleTemplatesModal() {
+    let modal = document.getElementById('exampleTemplatesModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'exampleTemplatesModal';
+    modal.className = 'hidden fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', '下載批次匯入範例範本');
+    modal.innerHTML =
+      '<div class="w-full max-w-xl rounded-2xl bg-[#0f172a] border border-slate-700 shadow-2xl overflow-hidden text-xs text-slate-100">' +
+      '<div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">' +
+      '<div>' +
+      '<h3 id="exampleTemplatesModalTitle" class="text-base font-bold">📥 下載範例範本</h3>' +
+      '<p class="text-[11px] text-slate-400 mt-0.5">點擊即可直接下載檔案（相容 Excel / LibreOffice / Mac Numbers / Google Sheets）</p>' +
+      '</div>' +
+      '<button type="button" id="btnCloseExampleTemplatesModal" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700">✕</button>' +
+      '</div>' +
+      '<div id="exampleTemplatesModalBody" class="p-5 space-y-4"></div>' +
+      '<div class="px-5 py-3 border-t border-slate-800 bg-slate-900/60 text-[11px] text-slate-400 leading-relaxed">' +
+      '💡 瀏覽器基於安全限制無法直接喚起作業系統檔案總管；離線正式版的所有範本檔案也同步放在解壓目錄下的 <span class="font-mono text-sky-300">example/</span> 子資料夾中。' +
+      '</div>' +
+      '</div>';
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeExampleTemplatesModal();
+    });
+    modal.querySelector('#btnCloseExampleTemplatesModal')?.addEventListener('click', closeExampleTemplatesModal);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeExampleTemplatesModal();
+    });
+    return modal;
+  }
+
+  function openExampleTemplatesModal(mode = 'tx') {
+    const isDt = mode === 'dt';
+    const base = isDt ? 'day_trading' : 'individual_stock_trading';
+    const modal = ensureExampleTemplatesModal();
+    const titleEl = modal.querySelector('#exampleTemplatesModalTitle');
+    const bodyEl = modal.querySelector('#exampleTemplatesModalBody');
+    if (titleEl) {
+      titleEl.textContent = isDt ? '📥 下載當沖紀錄範例範本' : '📥 下載交易明細範例範本';
+    }
+    const blankFormats = [
+      { ext: 'xlsx', label: 'Excel (.xlsx)', cls: 'bg-sky-600 hover:bg-sky-500 text-white' },
+      { ext: 'csv', label: 'CSV (UTF-8 BOM)', cls: 'bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40' },
+      { ext: 'ods', label: 'LibreOffice (.ods)', cls: 'bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100' },
+      { ext: 'xls', label: '舊版 Excel (.xls)', cls: 'bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100' },
+      { ext: 'numbers', label: 'Mac Numbers', cls: 'bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100' },
+      { ext: 'json', label: 'JSON (.json)', cls: 'bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100' },
+    ];
+    const sampleFormats = [
+      { ext: 'xlsx', label: '示範資料 (.xlsx)' },
+      { ext: 'ods', label: '示範資料 (.ods)' },
+      { ext: 'csv', label: '示範資料 (.csv)' },
+      { ext: 'json', label: '示範資料 (.json)' },
+    ];
+    if (bodyEl) {
+      bodyEl.innerHTML =
+        '<div class="space-y-2">' +
+        '<div class="font-semibold text-slate-200">1. 空白標準範本（直接填入自己的紀錄）</div>' +
+        '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">' +
+        blankFormats
+          .map((f) => {
+            const fname = `${base}.${f.ext}`;
+            if (f.ext === 'xlsx' || f.ext === 'csv') {
+              return `<button type="button" data-gen-template="${isDt ? 'dt' : 'tx'}:${f.ext}" class="px-3 py-2 rounded-lg font-semibold text-center transition ${f.cls}">${escapeHtml(f.label)}</button>`;
+            }
+            return `<a href="./example/${encodeURIComponent(fname)}" download="${escapeHtml(fname)}" class="px-3 py-2 rounded-lg font-semibold text-center transition block ${f.cls}">${escapeHtml(f.label)}</a>`;
+          })
+          .join('') +
+        '</div>' +
+        '</div>' +
+        '<div class="space-y-2 pt-2 border-t border-slate-800">' +
+        '<div class="font-semibold text-slate-200">2. 含多筆示範資料的完整範例（測試批次匯入用）</div>' +
+        '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">' +
+        sampleFormats
+          .map((f) => {
+            const fname = `${base}_example.${f.ext}`;
+            return `<a href="./example/${encodeURIComponent(fname)}" download="${escapeHtml(fname)}" class="px-2.5 py-2 rounded-lg font-medium text-center bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition block">${escapeHtml(f.label)}</a>`;
+          })
+          .join('') +
+        '</div>' +
+        '</div>';
+
+      bodyEl.querySelectorAll('[data-gen-template]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [kind, ext] = String(btn.dataset.genTemplate || '').split(':');
+          if (kind === 'dt') {
+            if (ext === 'csv') downloadTemplateCsv('day_trading.csv', DT_TEMPLATE_HEADERS, DT_TEMPLATE_SAMPLE_ROWS);
+            else downloadTemplateXlsx('day_trading.xlsx', '當沖紀錄', DT_TEMPLATE_HEADERS, DT_TEMPLATE_SAMPLE_ROWS, null, showToast);
+          } else {
+            if (ext === 'csv') downloadTemplateCsv('individual_stock_trading.csv', TX_TEMPLATE_HEADERS, TX_TEMPLATE_SAMPLE_ROWS);
+            else downloadTemplateXlsx('individual_stock_trading.xlsx', '交易明細', TX_TEMPLATE_HEADERS, TX_TEMPLATE_SAMPLE_ROWS, null, showToast);
+          }
+          showToast(`已下載 ${kind === 'dt' ? '當沖紀錄' : '交易明細'} ${ext.toUpperCase()} 標準範本`, 'success');
+        });
+      });
+    }
+    modal.classList.remove('hidden');
+  }
+
+  document.getElementById('btnOpenDtExamples')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openExampleTemplatesModal('dt');
   });
-  document.getElementById('btnOpenTxExamples')?.addEventListener('click', () => {
-    showToast('已開啟 example/ 範例資料夾，請選擇欲使用的格式檔', 'info');
+  document.getElementById('btnOpenTxExamples')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openExampleTemplatesModal('tx');
   });
 }

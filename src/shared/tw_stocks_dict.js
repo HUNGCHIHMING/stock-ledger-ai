@@ -112,6 +112,16 @@ async function fetchJsonWithTimeout(url, timeoutMs = 10000) {
 }
 
 export async function fetchMarketSymbolDict(opts = {}) {
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    const demoEntries = typeof demo.getSymbolDict === 'function' ? demo.getSymbolDict() : [];
+    if (demoEntries.length > 0) registerDynamicStocks(demoEntries, true);
+    return {
+      count: demoEntries.length,
+      compact: demoEntries.length > 0 ? exportCompactDict() : '',
+      source: 'demo',
+    };
+  }
   const token = String((opts && opts.token) || '').trim();
   const entriesMap = new Map();
 

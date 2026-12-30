@@ -245,11 +245,11 @@ export function formatAiErrorGuide(errMsg, cfg) {
   } else if (msg.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted') || lower.includes('rate')) {
     const delayMatch = msg.match(/retryDelay=([^,\]]+)/i);
     const retrySecStr = delayMatch ? delayMatch[1].trim() : '';
-    if (lower.includes('grounding') || msg.includes('目前開啟 🌐 聯網搜尋')) {
-      hints.push('👉 原因判斷：目前開啟了「🌐 聯網搜尋（Search Grounding）」。免費方案額度極低，日常操作容易卡住，建議改用付費金鑰（依量計費，個人使用成本通常很低）。');
+    if (lower.includes('grounding') || msg.includes('目前開啟 🌐 連網搜尋')) {
+      hints.push('👉 原因判斷：目前開啟了「🌐 連網搜尋（Search Grounding）」。免費方案額度極低，日常操作容易卡住，建議改用付費金鑰（依量計費，個人使用成本通常很低）。');
       hints.push('👉 建議處理：');
-      hints.push('   1. 請先取消勾選按鈕列的「🌐 聯網搜尋」核取方塊後再重試（本系統會直接使用 FinMind ＋ 鉅亨網已抓好的即時新聞與數據）；');
-      hints.push('   2. 若需要 AI 聯網搜尋與來源引用，請於 Google AI Studio 升級 Tier 1，或改用「💬 問 Gemini 網頁（免費）」。');
+      hints.push('   1. 請先取消勾選按鈕列的「🌐 連網搜尋」核取方塊後再重試（本系統會直接使用 FinMind ＋ 鉅亨網已抓好的即時新聞與資料）；');
+      hints.push('   2. 若需要 AI 連網搜尋與來源引用，請於 Google AI Studio 升級 Tier 1，或改用「💬 問 Gemini 網頁（免費）」。');
     } else if (
       lower.includes('limit=0') ||
       lower.includes('limit: 0') ||
@@ -467,7 +467,7 @@ export async function callLlmRaw({
         for (let ci = contents.length - 1; ci >= 0; ci--) {
           if (contents[ci].role === 'user' && contents[ci].parts[0]) {
             contents[ci].parts[0].text +=
-              '\n\n（完成即時聯網檢索後，請務必仍輸出單一合法 JSON 物件，建議以 ```json ... ``` 包覆，禁止破壞 JSON 語法）';
+              '\n\n（完成即時連網檢索後，請務必仍輸出單一合法 JSON 物件，建議以 ```json ... ``` 包覆，禁止破壞 JSON 語法）';
             break;
           }
         }
@@ -501,7 +501,7 @@ export async function callLlmRaw({
         const json = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           const parsedErr = parseGeminiErrorDetails(json);
-          const searchHint = resp.status === 429 && usedSearch ? ' (目前開啟 🌐 聯網搜尋)' : '';
+          const searchHint = resp.status === 429 && usedSearch ? ' (目前開啟 🌐 連網搜尋)' : '';
           const msg = `HTTP ${resp.status}: ${json.error?.message || resp.statusText || '請求失敗'}${parsedErr.detailTag}${searchHint}`;
           const err = new Error(msg);
           err.httpStatus = resp.status;
@@ -653,7 +653,7 @@ export async function callLlmRaw({
         const json = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           const parsedErr = parseGeminiErrorDetails(json);
-          const searchHint = resp.status === 429 && usedSearch ? ' (目前開啟 🌐 聯網搜尋)' : '';
+          const searchHint = resp.status === 429 && usedSearch ? ' (目前開啟 🌐 連網搜尋)' : '';
           const msg = `HTTP ${resp.status}: ${json.error?.message || resp.statusText || '請求失敗'}${parsedErr.detailTag}${searchHint}`;
           const err = new Error(msg);
           err.httpStatus = resp.status;
@@ -775,7 +775,7 @@ export async function callLlmRaw({
 
     if (!resultText.trim()) throw new Error('AI 回傳空白內容');
     const fallbackTag = usedModel !== activeModel ? `（原 ${activeModel} 繁忙自動降級）` : '';
-    const searchTag = usedSearch ? '（🌐聯網）' : '';
+    const searchTag = usedSearch ? '（🌐連網）' : '';
     return {
       text: resultText.trim(),
       modelTag: `${cfg.provider}:${usedModel}${searchTag}${fallbackTag}`,

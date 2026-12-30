@@ -1769,7 +1769,7 @@ export function diagnoseFinancials(stock, metrics) {
   const qList = [...(fin.quarterly || [])].sort((a, b) => (a.period > b.period ? -1 : 1));
   const aList = [...(fin.annual || [])].sort((a, b) => (a.period > b.period ? -1 : 1));
   if (qList.length === 0 && aList.length === 0) {
-    return `【${stock.code} ${stock.name} 本機財報體質診斷】\n目前尚無財報／季報數據，請先點擊「🔄 線上同步季報」或手動補錄季報後再執行診斷。`;
+    return `【${stock.code} ${stock.name} 本機財報體質診斷】\n目前尚無財報／季報資料，請先點擊「🔄 線上同步季報」或手動補錄季報後再執行診斷。`;
   }
 
   const lines = [];

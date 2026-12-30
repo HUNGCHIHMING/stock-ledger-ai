@@ -48,10 +48,24 @@
       fontScale: VALID_FONT_SCALES.has(src.fontScale) ? src.fontScale : DEFAULT_UI_PREFS.fontScale
     };
   }
+  function getPrefsStorage() {
+    const demo = globalThis.TWStockDemo;
+    if (demo && typeof demo.isActive === "function" && demo.isActive()) {
+      return {
+        storage: globalThis.sessionStorage,
+        key: demo.DEMO_UI_PREFS_KEY || "twstock_demo_ui_prefs_v1"
+      };
+    }
+    return {
+      storage: globalThis.localStorage,
+      key: UI_PREFS_STORAGE_KEY
+    };
+  }
   function getUiPrefs() {
     try {
-      if (typeof localStorage === "undefined") return { ...DEFAULT_UI_PREFS };
-      const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+      const { storage, key } = getPrefsStorage();
+      if (!storage) return { ...DEFAULT_UI_PREFS };
+      const raw = storage.getItem(key);
       if (!raw) return { ...DEFAULT_UI_PREFS };
       return normalizeUiPrefs(JSON.parse(raw));
     } catch (_) {
@@ -84,8 +98,9 @@
     const current = getUiPrefs();
     const next = normalizeUiPrefs({ ...current, ...patch || {} });
     try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+      const { storage, key } = getPrefsStorage();
+      if (storage) {
+        storage.setItem(key, JSON.stringify(next));
       }
     } catch (_) {
     }
@@ -96,8 +111,9 @@
   function resetUiPrefs() {
     const next = { ...DEFAULT_UI_PREFS };
     try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+      const { storage, key } = getPrefsStorage();
+      if (storage) {
+        storage.setItem(key, JSON.stringify(next));
       }
     } catch (_) {
     }
@@ -264,15 +280,16 @@
   function saveConfig(cfg) {
     try {
       const v = getVault();
+      const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
       const prov = cfg.provider || "gemini";
       const sessionOnly = Boolean(cfg.sessionOnlyKeys);
-      const keysObj = {
+      const keysObj = isDemo ? { gemini: "", claude: "", openai: "" } : {
         gemini: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.gemini) ?? (prov === "gemini" ? cfg.apiKey : "") ?? ""),
         claude: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.claude) ?? (prov === "claude" ? cfg.apiKey : "") ?? ""),
         openai: sanitizeApiKey((cfg.apiKeys && cfg.apiKeys.openai) ?? (prov === "openai" ? cfg.apiKey : "") ?? "")
       };
-      const activeKey = prov === "ollama" ? "" : keysObj[prov] || "";
-      const fmTok = sanitizeApiKey(cfg.finmindToken || "");
+      const activeKey = isDemo || prov === "ollama" ? "" : keysObj[prov] || "";
+      const fmTok = isDemo ? "" : sanitizeApiKey(cfg.finmindToken || "");
       const groundFlag = Boolean(cfg.geminiSearchGrounding);
       if (sessionOnly && v) {
         v.setSessionSecret("ai_keys", {
@@ -1048,11 +1065,11 @@
       "1. 台股技術面分析（需穩定輸出嚴格結構化 JSON、進出場價位與停損紀律）",
       "2. 財報與法說會 PDF 精讀（長文理解、表格數據萃取、繁體中文品質）",
       "3. 基本面展望與投資研究筆記（產業邏輯與風險整理）",
-      "4. 大盤盤勢判讀與即時新聞／聯網搜尋整合",
+      "4. 大盤盤勢判讀與即時新聞／連網搜尋整合",
       "",
       "【嚴格回答限制】",
       "- **只能從上方清單內的模型 ID 中挑選**，禁止推薦清單外的型號或帳號尚未開通的版本。",
-      "- 請優先聯網查詢最新官方 API 定價（USD／百萬 input & output tokens）與免費層額度限制；若查無精確報價請明講「待確認官方價目表」。",
+      "- 請優先連網查詢最新官方 API 定價（USD／百萬 input & output tokens）與免費層額度限制；若查無精確報價請明講「待確認官方價目表」。",
       "- 請用精簡的繁體中文直接給出結論，依以下 4 段輸出：",
       "  1. 清單模型精簡比較表（欄位：模型 ID／定位／官方價格參考／速度／長文 PDF 表現）",
       "  2. 三個情境首選：日常高 CP 值主力、財報/PDF 深度精讀、最省錢／免費額度優先",
@@ -1613,6 +1630,10 @@
       setTimeout(() => el.remove(), 220);
     }, 3800);
   }
+  function isDemoModeActive() {
+    const demo = globalThis.TWStockDemo;
+    return Boolean(demo && typeof demo.isActive === "function" && demo.isActive());
+  }
   function buildKeyConfigModalHtml() {
     return `
     <div id="keyConfigModal" class="hidden fixed inset-0 dock-modal-overlay flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
@@ -1625,6 +1646,11 @@
           <button id="btnCloseKeyModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">✕</button>
         </div>
         <form id="formKeyConfig" autocomplete="off" class="p-5 space-y-3 max-h-[82vh] overflow-y-auto">
+          <div id="cfgDemoKeyLockBanner" class="hidden rounded-xl border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-200">
+            <strong>🔒 線上示範模式已停用金鑰與 Token 輸入</strong><br />
+            為避免誤貼個人真實 API Key 或 FinMind Token，本示範站不接受輸入金鑰，亦不會連線外部 AI 或行情主機。下載離線正式版即可於本機加密金庫安全綁定。
+          </div>
+
           <div id="cfgQuotaTipBanner" class="quota-tip-banner">
             <strong>額度說明：</strong>本系統不設本機硬上限，由各供應商主機自行回報配額狀態；建議於官方後台自行設定月費上限。
           </div>
@@ -1640,7 +1666,7 @@
           <div>
             <label class="block text-slate-400 mb-1">1. 供應商</label>
             <select id="cfgProvider" class="w-full rounded-lg px-3 py-2 bg-slate-900 border border-slate-700">
-              <option value="gemini">Google Gemini（支援 PDF・聯網搜尋）</option>
+              <option value="gemini">Google Gemini（支援 PDF・連網搜尋）</option>
               <option value="claude">Anthropic Claude（付費・財報精讀）</option>
               <option value="openai">OpenAI</option>
               <option value="ollama">本機 Ollama（免費離線）</option>
@@ -1696,7 +1722,7 @@
           <label id="cfgGeminiSearchWrap" class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 cursor-pointer">
             <span class="flex items-center gap-2 text-slate-200">
               <input id="cfgGeminiSearchGrounding" type="checkbox" class="rounded text-sky-500" />
-              <span>🌐 啟用 Google 聯網搜尋</span>
+              <span>🌐 啟用 Google 連網搜尋</span>
             </span>
             <span class="text-[11px] text-amber-300 whitespace-nowrap">建議搭配付費金鑰</span>
           </label>
@@ -2358,6 +2384,14 @@ ollama pull qwen2.5:7b</pre>
       renderKeysStatusList();
     }
     async function autoRefreshModelsForModal(prov, isManualTest = false) {
+      if (isDemoModeActive()) {
+        const statEl2 = document.getElementById("cfgModelLoadStatus");
+        if (statEl2) {
+          statEl2.className = "text-[11px] text-sky-300";
+          statEl2.textContent = "示範模式：使用內建模擬 AI 報告";
+        }
+        return;
+      }
       const statEl = document.getElementById("cfgModelLoadStatus");
       const cloudStatEl = document.getElementById("cfgCloudTestStatus");
       const modal = document.getElementById("keyConfigModal");
@@ -2488,9 +2522,54 @@ ollama pull qwen2.5:7b</pre>
         }
       }
       if (btnFm) {
-        btnFm.classList.toggle("hidden", hasAnyFm);
+        btnFm.classList.toggle("hidden", isDemoModeActive() || hasAnyFm);
       }
+      applyDemoKeyLockState();
       renderKeysStatusList();
+    }
+    function applyDemoKeyLockState() {
+      const demo = isDemoModeActive();
+      document.getElementById("cfgDemoKeyLockBanner")?.classList.toggle("hidden", !demo);
+      const lockInput = (id, demoPlaceholder, normalPlaceholder) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.disabled = demo;
+        el.readOnly = demo;
+        if (demo) {
+          el.value = "";
+          el.placeholder = demoPlaceholder;
+        } else if (normalPlaceholder) {
+          el.placeholder = normalPlaceholder;
+        }
+        el.classList.toggle("opacity-50", demo);
+        el.classList.toggle("cursor-not-allowed", demo);
+      };
+      lockInput("cfgApiKey", "線上示範模式已停用（請勿貼上真實 API Key）", "貼上 API Key...");
+      lockInput("cfgFinmindToken", "線上示範模式已停用（請勿貼上真實 FinMind Token）", "選填，未填使用免費公開額度");
+      const lockBtnIds = [
+        "cfgSessionOnlyKeys",
+        "btnTestCloudKey",
+        "btnRefreshModels",
+        "btnTestOllama",
+        "btnClearAllKeys",
+        "btnRemoveCurrentKey"
+      ];
+      for (const id of lockBtnIds) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.disabled = demo;
+        el.classList.toggle("opacity-50", demo);
+        el.classList.toggle("cursor-not-allowed", demo);
+      }
+      if (demo) {
+        const srcEl = document.getElementById("cfgSourceInfo");
+        if (srcEl) srcEl.textContent = "來源：線上示範模式（已停用金鑰輸入）";
+        const statEl = document.getElementById("cfgModelLoadStatus");
+        if (statEl) {
+          statEl.className = "text-[11px] text-sky-300";
+          statEl.textContent = "示範模式：使用內建模擬 AI 報告";
+        }
+      }
     }
     function syncKeyModalVisibility(preferredModel) {
       const prov = document.getElementById("cfgProvider")?.value || "gemini";
@@ -2508,6 +2587,11 @@ ollama pull qwen2.5:7b</pre>
       syncKeyApplyLinks();
     }
     function commitSaveConfig() {
+      if (isDemoModeActive()) {
+        document.getElementById("keyConfigModal")?.classList.add("hidden");
+        notify("線上示範模式已停用金鑰儲存；AI 分析會使用內建模擬報告", "info");
+        return;
+      }
       const prev = getEffectiveConfig();
       const prov = document.getElementById("cfgProvider").value;
       modalActiveProvider = prov;
@@ -2829,6 +2913,7 @@ ollama pull qwen2.5:7b</pre>
         }
       });
       document.getElementById("btnRemoveCurrentKey")?.addEventListener("click", () => {
+        if (isDemoModeActive()) return;
         const prov = document.getElementById("cfgProvider")?.value || modalActiveProvider;
         if (!prov || prov === "ollama") return;
         openInlineConfirm(
@@ -2858,6 +2943,7 @@ ollama pull qwen2.5:7b</pre>
         );
       });
       document.getElementById("btnClearAllKeys")?.addEventListener("click", () => {
+        if (isDemoModeActive()) return;
         openInlineConfirm(
           "確認清除全部已儲存的 API 金鑰與 FinMind Token？",
           `清除後將影響以下功能：${AFFECTED_FEATURES_TEXT}，並恢復為 FinMind 公開額度。`,
@@ -2880,6 +2966,11 @@ ollama pull qwen2.5:7b</pre>
       });
       document.getElementById("formKeyConfig")?.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (isDemoModeActive()) {
+          document.getElementById("keyConfigModal")?.classList.add("hidden");
+          notify("線上示範模式已停用金鑰儲存；AI 分析會使用內建模擬報告", "info");
+          return;
+        }
         const activeProv = document.getElementById("cfgProvider")?.value || modalActiveProvider || "gemini";
         modalActiveProvider = activeProv;
         const typedAi = sanitizeApiKey(document.getElementById("cfgApiKey")?.value || "");
@@ -2917,6 +3008,7 @@ ollama pull qwen2.5:7b</pre>
         }
       });
       document.getElementById("btnTestOllama")?.addEventListener("click", async () => {
+        if (isDemoModeActive()) return;
         const statEl = document.getElementById("cfgOllamaTestStatus");
         if (statEl) {
           statEl.className = "text-[11px] text-sky-300";
@@ -2956,9 +3048,9 @@ ollama pull qwen2.5:7b</pre>
   }
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.3";
-  var APP_VERSION_NUM = "1.0.3";
-  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
+  var APP_VERSION = "v1.1.0";
+  var APP_VERSION_NUM = "1.1.0";
+  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -3186,6 +3278,26 @@ ollama pull qwen2.5:7b</pre>
     const rawCache = readUpdateCache(storage);
     const cache = rawCache && rawCache.repo === repoKey ? rawCache : null;
     const fallbackReleasesUrl = `https://github.com/${owner}/${repo}/releases`;
+    if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive()) {
+      return {
+        status: "up-to-date",
+        hasUpdate: false,
+        isSkipped: false,
+        isDemo: true,
+        fromCache: true,
+        currentVersion: String(currentVersion || ""),
+        latestVersion: String(currentVersion || ""),
+        htmlUrl: fallbackReleasesUrl,
+        downloadUrl: "",
+        assetName: "",
+        publishedAt: "",
+        notes: "",
+        skippedVersion: "",
+        checkedAt: now,
+        etag: "",
+        error: ""
+      };
+    }
     if (!force && cache && isUpdateCacheFresh(cache, now, ttlMs)) {
       return buildResultFromCache(cache, currentVersion, owner, repo, true);
     }
@@ -5364,7 +5476,7 @@ ollama pull qwen2.5:7b</pre>
       ["自有淨入金", toFixedNum(s.totalNetCapitalIn || 0, 0), "累計增資減資淨額"],
       ["投入股市總資金", toFixedNum(s.totalBuyCost, 0), "累計買進投入成本（含手續費）"],
       ["賣股與配息拿回", toFixedNum(s.totalSellAndDiv, 0), "累計賣出交割與實領配息"],
-      ["現有股票淨權益", toFixedNum(s.totalStockValue, 0), "目前持倉帳面淨值（已扣融資/加回融券權益）"],
+      ["現有股票淨權益", toFixedNum(s.totalStockValue, 0), "目前持股帳面淨值（已扣融資/加回融券權益）"],
       ["總資產淨值", toFixedNum(s.totalNav, 0), "整體投資組合總淨值"],
       ["扣除借款與增資後純獲利", toFixedNum(s.netProfitAfterLoan, 0), "淨值扣除剩餘借款與自有淨入金後純獲利"],
       ["整體報酬率", toPctNum(s.overallRoi), "單位：%"],
@@ -5674,7 +5786,7 @@ ollama pull qwen2.5:7b</pre>
       `| 自有淨入金 | ${fmtMoney(s.totalNetCapitalIn || 0)} | 累計增資減資淨額 |`,
       `| 投入股市總資金 | ${fmtMoney(s.totalBuyCost)} | 累計買進投入成本 |`,
       `| 賣股與配息拿回 | ${fmtMoney(s.totalSellAndDiv)} | 累計賣出與實領配息 |`,
-      `| 現有股票淨權益 | ${fmtMoney(s.totalStockValue)} | 目前持倉淨值 |`,
+      `| 現有股票淨權益 | ${fmtMoney(s.totalStockValue)} | 目前持股淨值 |`,
       `| 總資產淨值 | ${fmtMoney(s.totalNav)} | 整體組合淨值 |`,
       `| 扣除借款與增資後純獲利 | ${fmtMoney(s.netProfitAfterLoan)} | 純獲利 |`,
       `| 整體報酬率 | ${fmtPct(s.overallRoi)} | 總報酬率 |`,
@@ -6473,7 +6585,7 @@ ${aiSum}
                       <td>下方「還原備份」匯回 JSON / 筆記 / 自選；交易 CSV 至持股頁批次匯入</td>
                     </tr>
                     <tr>
-                      <td><strong>適用場景</strong></td>
+                      <td><strong>適用情境</strong></td>
                       <td>日常自動同步、換電腦搬家、重裝瀏覽器前封存</td>
                       <td>Excel / Numbers / LibreOffice 查閱分析、Obsidian / Notion 歸檔</td>
                     </tr>
@@ -7756,7 +7868,8 @@ ${aiSum}
       bindGlobalListeners();
       handleUrlOpenSettings();
       const curPath = getCurrentPathNorm();
-      if (curPath.endsWith("/stock.html") || curPath.endsWith("/analysis.html")) {
+      const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
+      if (!isDemoMode && (curPath.endsWith("/stock.html") || curPath.endsWith("/analysis.html"))) {
         updateCtrl.startAutoCheck();
       }
     }
@@ -7766,6 +7879,7 @@ ${aiSum}
         pageHooks = { ...pageHooks, ...nextHooks || {} };
       },
       openSettings,
+      openSubmenu,
       closeSubmenu,
       refreshIndicator: () => positionIndicator()
     };
@@ -7775,6 +7889,7 @@ ${aiSum}
   globalThis.TWStock.Dock = {
     registerPageHooks: dockInstance.registerPageHooks,
     openSettings: dockInstance.openSettings,
+    openSubmenu: dockInstance.openSubmenu,
     closeSubmenu: dockInstance.closeSubmenu,
     refreshIndicator: dockInstance.refreshIndicator
   };

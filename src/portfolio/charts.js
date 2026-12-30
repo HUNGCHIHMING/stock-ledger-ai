@@ -1,5 +1,6 @@
 import { escapeHtml } from '../shared/format.js';
 import { getRiseFallColors } from '../shared/ui_prefs.js';
+import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
 import {
   todayLocalISO,
   calcNavPeriodDeltas,
@@ -60,25 +61,25 @@ export function createChartsManager(ctx) {
       : '';
     const kpiCards = [
       {
-        title: '現有持倉帳面淨權益',
+        title: `現有持股帳面淨權益 ${renderGuideBadgeHtml('kpi-equity', '查看淨權益算式')}`,
         value: `$${fmtInt(s.totalStockValue)}`,
         valueCls: '',
         sub: `目前持有 ${s.holdingCount} 檔標的（已扣預估稅費與融資負債）${creditSub}`,
       },
       {
-        title: '累計總收益（已實現＋未實現）',
+        title: `累計總收益（已實現＋未實現） ${renderGuideBadgeHtml('kpi-pnl', '查看累計總收益算式')}`,
         value: fmtSigned(s.totalCombinedPnl),
         valueCls: pnlClass(s.totalCombinedPnl),
         sub: `已實現含息 <span class="${pnlClass(s.totalRealizedPnl)}">${fmtSigned(s.totalRealizedPnl)}</span> ｜ 未實現 <span class="${pnlClass(s.totalUnrealizedPnl)}">${fmtSigned(s.totalUnrealizedPnl)}</span>`,
       },
       {
-        title: '整體投資報酬率',
+        title: `整體投資報酬率 ${renderGuideBadgeHtml('kpi-roi', '查看報酬率算式')}`,
         value: fmtPct(s.overallRoi, 2, true),
         valueCls: pnlClass(s.overallRoi),
         sub: `累計繳款 $${fmtInt(s.totalBankPayments)} ＋ 餘款 $${fmtInt(s.latestLoanBalance)}${capText}（股利 $${fmtInt(s.totalDividends)}）`,
       },
       {
-        title: '整體股票 XIRR 年化 <button type="button" class="help-tip-btn" data-help-tip="xirr-portfolio" aria-label="什麼是 XIRR">?</button>',
+        title: `整體股票 XIRR 年化 <button type="button" class="help-tip-btn" data-help-tip="xirr-portfolio" aria-label="什麼是 XIRR">?</button> ${renderGuideBadgeHtml('kpi-xirr', '查看 XIRR 實數說明')}`,
         value: fmtPct(s.stockXirr, 2, true),
         valueCls: pnlClass(s.stockXirr),
         sub: `自有資金 XIRR：<span class="font-semibold ${pnlClass(s.equityXirr)}">${fmtPct(s.equityXirr, 2, true)}</span>`,

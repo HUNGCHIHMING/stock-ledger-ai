@@ -14,6 +14,7 @@ data.local.js
 build_data.py
 prices.json
 prices.watchlist.local.json
+src/demo/real_snapshot.local.json
 *.local.js
 *.vault.enc
 twstock_recovery_kit*.txt

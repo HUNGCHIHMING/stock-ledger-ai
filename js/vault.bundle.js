@@ -28,9 +28,9 @@
   ]);
 
   // src/shared/version.js
-  var APP_VERSION = "v1.0.3";
-  var APP_VERSION_NUM = "1.0.3";
-  var APP_BUILD_DATE = "2026-12-29" ? "2026-12-29" : "dev";
+  var APP_VERSION = "v1.1.0";
+  var APP_VERSION_NUM = "1.1.0";
+  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -483,7 +483,7 @@
       "",
       "【重要使用說明與保管建議】",
       "1. 本金鑰與主密碼具備同等解鎖權限：只要擁有此金鑰＋加密金庫，即使忘記主密碼也能救回所有帳務與筆記。",
-      "2. 請將本檔案存放在與本機資料夾「不同位置」的異地安全空間（例如：密碼管理器 1Password/Bitwarden、加密隨身碟或個人專屬異地保險箱），切勿放入公開 Git 倉庫。",
+      "2. 請將本檔案存放在與本機資料夾「不同位置」的異地安全空間（例如：密碼管理器 1Password/Bitwarden、加密隨身碟或個人專屬異地保險箱），切勿放入公開 Git 儲存庫（Repo）。",
       "3. 若變更過「主密碼」，系統會同時換發一組新的救援金鑰，請以最新版取代舊檔。",
       "====================================================================",
       ""
@@ -3460,6 +3460,30 @@
     }
   };
   var ui = createVaultUi(state, hooks);
+  function getDemoRuntime() {
+    const d = globalThis.TWStockDemo;
+    return d && typeof d.isActive === "function" && d.isActive() ? d : null;
+  }
+  function activateDemoVault(demo) {
+    if (!state.unlocked || state.storageBackend !== "demo-memory") {
+      state.nsId = "demo";
+      state.storageBackend = "demo-memory";
+      state.unlocked = true;
+      state.booted = true;
+      state.memStore = demo.loadSessionStore();
+      state.meta = {
+        ...state.meta,
+        mode: "demo",
+        guideRead: true,
+        guideReadAt: (/* @__PURE__ */ new Date()).toISOString(),
+        remindDisabled: true,
+        dirtyCount: 0,
+        autoBackupEnabled: false,
+        autoBackupFileName: ""
+      };
+    }
+    return true;
+  }
   function schedulePersist(needsAutoBackup = true, notifyOnNoPerm = true) {
     if (!state.unlocked || !state.vaultKey) return;
     if (needsAutoBackup) state.pendingNeedsAutoBackup = true;
@@ -3489,6 +3513,7 @@
     return disk;
   }
   function flush(opts = {}) {
+    if (getDemoRuntime()) return Promise.resolve();
     if (!state.unlocked || !state.vaultKey) return Promise.resolve();
     const skipAutoBackup = Boolean(opts && opts.skipAutoBackup);
     const quietAutoBackup = Boolean(opts && opts.quietAutoBackup) && !state.pendingAutoBackupNotify;
@@ -3740,6 +3765,9 @@
     return true;
   }
   async function lock(reason = "已手動上鎖", opts = {}) {
+    if (getDemoRuntime()) {
+      return;
+    }
     const activeKey = state.unlocked && state.vaultKey ? state.vaultKey : null;
     const snapshotStore = activeKey ? { ...state.memStore } : null;
     const snapshotSalt = state.currentSaltB64;
@@ -3812,6 +3840,7 @@
     return `tw_stock_guide_read_sess_${state.nsId || "default"}`;
   }
   function isGuideRead() {
+    if (getDemoRuntime()) return true;
     if (state.meta && state.meta.guideRead) return true;
     try {
       return globalThis.sessionStorage.getItem(guideReadSessionKey()) === "1";
@@ -3832,11 +3861,25 @@
     return true;
   }
   async function hasExistingVault() {
+    if (getDemoRuntime()) return true;
     await ensureNamespace(state);
     const env = await readLocalEnvelope(state);
     return Boolean(env);
   }
   async function prepare() {
+    const demo = getDemoRuntime();
+    if (demo) {
+      activateDemoVault(demo);
+      return {
+        nsId: "demo",
+        hasVault: true,
+        guideRead: true,
+        unlocked: true,
+        isDemo: true,
+        storageBackend: "demo-memory",
+        capabilities: detectBrowserCapabilities()
+      };
+    }
     await ensureNamespace(state);
     loadMeta(state);
     bindActivityListeners();
@@ -3852,6 +3895,11 @@
     };
   }
   async function tryAutoUnlock() {
+    const demo = getDemoRuntime();
+    if (demo) {
+      activateDemoVault(demo);
+      return true;
+    }
     if (state.unlocked) return true;
     await ensureNamespace(state);
     loadMeta(state);
@@ -3872,6 +3920,7 @@
     return false;
   }
   async function ensureOnboardingAcknowledged(opts = {}) {
+    if (getDemoRuntime()) return false;
     await ensureNamespace(state);
     loadMeta(state);
     const hasVault = Object.prototype.hasOwnProperty.call(opts, "hasVault") ? Boolean(opts.hasVault) : Boolean(await readLocalEnvelope(state));
@@ -3893,6 +3942,11 @@
     return state.onboardingPromise;
   }
   async function openUnlockGate(noticeText = "", opts = {}) {
+    const demo = getDemoRuntime();
+    if (demo) {
+      activateDemoVault(demo);
+      return true;
+    }
     await ensureNamespace(state);
     loadMeta(state);
     bindActivityListeners();
@@ -3915,6 +3969,11 @@
     });
   }
   async function boot(opts = {}) {
+    const demo = getDemoRuntime();
+    if (demo) {
+      activateDemoVault(demo);
+      return true;
+    }
     state.bootOpts = { ...state.bootOpts, ...opts, allowDismiss: Boolean(opts && opts.allowDismiss) };
     if (state.unlocked) return true;
     if (state.bootPromise) return state.bootPromise;
@@ -3962,6 +4021,12 @@
     if (!state.unlocked) return;
     const nextStr = String(val);
     if (state.memStore[key] === nextStr) return;
+    const demo = getDemoRuntime();
+    if (demo) {
+      state.memStore[key] = nextStr;
+      demo.saveSessionStore(state.memStore);
+      return;
+    }
     const hadPrev = Object.prototype.hasOwnProperty.call(state.memStore, key);
     state.memStore[key] = nextStr;
     const isNonBackup = NON_BACKUP_KEYS.has(key);
@@ -3980,6 +4045,12 @@
   function removeItem(key) {
     if (!state.unlocked) return;
     if (Object.prototype.hasOwnProperty.call(state.memStore, key)) {
+      const demo = getDemoRuntime();
+      if (demo) {
+        delete state.memStore[key];
+        demo.saveSessionStore(state.memStore);
+        return;
+      }
       delete state.memStore[key];
       const isNonBackup = NON_BACKUP_KEYS.has(key);
       const isSilent = SILENT_CHANGE_KEYS.has(key);
@@ -4073,6 +4144,14 @@
     }
   }
   async function completeLogout(redirectHref = "") {
+    const demo = getDemoRuntime();
+    if (demo) {
+      demo.resetDemoData({ reload: !redirectHref });
+      if (redirectHref && globalThis.location) {
+        globalThis.location.href = redirectHref;
+      }
+      return;
+    }
     try {
       const keys = [];
       for (let i = 0; i < globalThis.sessionStorage.length; i++) {
@@ -4099,6 +4178,14 @@
     }
   }
   async function hardResetAll() {
+    const demo = getDemoRuntime();
+    if (demo) {
+      state.memStore = demo.resetDemoData({ reload: false });
+      state.unlocked = true;
+      state.booted = true;
+      hooks.emitUnlock();
+      return;
+    }
     if (state.persistTimer) {
       clearTimeout(state.persistTimer);
       state.persistTimer = null;
@@ -4146,6 +4233,9 @@
     }
   }
   async function exportEncryptedBackup() {
+    if (getDemoRuntime()) {
+      throw new Error("線上示範模式不提供 .vault.enc 加密備份；下載離線正式版即可使用完整 WebCrypto 加密備份");
+    }
     if (!state.unlocked || !state.vaultKey) {
       throw new Error("請先解鎖金庫");
     }
@@ -4257,17 +4347,18 @@
     saveBackupPrefs,
     getBackupStatus: () => ({
       lastBackupAt: state.meta.lastBackupAt,
-      dirtyCount: Number(state.meta.dirtyCount) || 0,
+      dirtyCount: getDemoRuntime() ? 0 : Number(state.meta.dirtyCount) || 0,
       remindDays: Number(state.meta.remindDays) || DEFAULT_REMIND_DAYS,
       remindChanges: Number(state.meta.remindChanges) || DEFAULT_REMIND_CHANGES,
-      remindDisabled: Boolean(state.meta.remindDisabled),
-      autoBackupEnabled: Boolean(state.meta.autoBackupEnabled),
+      remindDisabled: getDemoRuntime() ? true : Boolean(state.meta.remindDisabled),
+      autoBackupEnabled: getDemoRuntime() ? false : Boolean(state.meta.autoBackupEnabled),
       autoBackupFileName: state.meta.autoBackupFileName || "",
-      autoBackupNeedsPerm: Boolean(state.autoBackupNeedsPerm),
+      autoBackupNeedsPerm: getDemoRuntime() ? false : Boolean(state.autoBackupNeedsPerm),
       autoBackupLastErr: state.autoBackupLastErr || "",
       hasFileApi: typeof globalThis.showSaveFilePicker === "function",
-      overdue: isBackupOverdue(state),
-      hasRecoveryKey: Boolean(state.currentRecoveryWrap)
+      overdue: getDemoRuntime() ? false : isBackupOverdue(state),
+      hasRecoveryKey: Boolean(state.currentRecoveryWrap),
+      isDemo: Boolean(getDemoRuntime())
     }),
     getNonBackupKeys: () => Array.from(NON_BACKUP_KEYS),
     openTrustedTab: (url) => {
@@ -4294,7 +4385,8 @@
     isBooted: () => state.booted,
     getStatus: () => ({
       unlocked: state.unlocked,
-      mode: "local",
+      mode: getDemoRuntime() ? "demo" : "local",
+      isDemo: Boolean(getDemoRuntime()),
       idleMinutes: state.meta.idleMinutes,
       nsId: state.nsId,
       storageBackend: state.storageBackend,

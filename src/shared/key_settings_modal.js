@@ -55,6 +55,11 @@ function safeToast(customToast, msg, type = 'info') {
   }, 3800);
 }
 
+function isDemoModeActive() {
+  const demo = globalThis.TWStockDemo;
+  return Boolean(demo && typeof demo.isActive === 'function' && demo.isActive());
+}
+
 function buildKeyConfigModalHtml() {
   return `
     <div id="keyConfigModal" class="hidden fixed inset-0 dock-modal-overlay flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
@@ -67,6 +72,11 @@ function buildKeyConfigModalHtml() {
           <button id="btnCloseKeyModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">✕</button>
         </div>
         <form id="formKeyConfig" autocomplete="off" class="p-5 space-y-3 max-h-[82vh] overflow-y-auto">
+          <div id="cfgDemoKeyLockBanner" class="hidden rounded-xl border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-200">
+            <strong>🔒 線上示範模式已停用金鑰與 Token 輸入</strong><br />
+            為避免誤貼個人真實 API Key 或 FinMind Token，本示範站不接受輸入金鑰，亦不會連線外部 AI 或行情主機。下載離線正式版即可於本機加密金庫安全綁定。
+          </div>
+
           <div id="cfgQuotaTipBanner" class="quota-tip-banner">
             <strong>額度說明：</strong>本系統不設本機硬上限，由各供應商主機自行回報配額狀態；建議於官方後台自行設定月費上限。
           </div>
@@ -82,7 +92,7 @@ function buildKeyConfigModalHtml() {
           <div>
             <label class="block text-slate-400 mb-1">1. 供應商</label>
             <select id="cfgProvider" class="w-full rounded-lg px-3 py-2 bg-slate-900 border border-slate-700">
-              <option value="gemini">Google Gemini（支援 PDF・聯網搜尋）</option>
+              <option value="gemini">Google Gemini（支援 PDF・連網搜尋）</option>
               <option value="claude">Anthropic Claude（付費・財報精讀）</option>
               <option value="openai">OpenAI</option>
               <option value="ollama">本機 Ollama（免費離線）</option>
@@ -138,7 +148,7 @@ function buildKeyConfigModalHtml() {
           <label id="cfgGeminiSearchWrap" class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 cursor-pointer">
             <span class="flex items-center gap-2 text-slate-200">
               <input id="cfgGeminiSearchGrounding" type="checkbox" class="rounded text-sky-500" />
-              <span>🌐 啟用 Google 聯網搜尋</span>
+              <span>🌐 啟用 Google 連網搜尋</span>
             </span>
             <span class="text-[11px] text-amber-300 whitespace-nowrap">建議搭配付費金鑰</span>
           </label>
@@ -883,6 +893,14 @@ export function createSharedKeyModal({
   }
 
   async function autoRefreshModelsForModal(prov, isManualTest = false) {
+    if (isDemoModeActive()) {
+      const statEl = document.getElementById('cfgModelLoadStatus');
+      if (statEl) {
+        statEl.className = 'text-[11px] text-sky-300';
+        statEl.textContent = '示範模式：使用內建模擬 AI 報告';
+      }
+      return;
+    }
     const statEl = document.getElementById('cfgModelLoadStatus');
     const cloudStatEl = document.getElementById('cfgCloudTestStatus');
     const modal = document.getElementById('keyConfigModal');
@@ -1039,9 +1057,58 @@ export function createSharedKeyModal({
       }
     }
     if (btnFm) {
-      btnFm.classList.toggle('hidden', hasAnyFm);
+      btnFm.classList.toggle('hidden', isDemoModeActive() || hasAnyFm);
     }
+    applyDemoKeyLockState();
     renderKeysStatusList();
+  }
+
+  function applyDemoKeyLockState() {
+    const demo = isDemoModeActive();
+    document.getElementById('cfgDemoKeyLockBanner')?.classList.toggle('hidden', !demo);
+
+    const lockInput = (id, demoPlaceholder, normalPlaceholder) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.disabled = demo;
+      el.readOnly = demo;
+      if (demo) {
+        el.value = '';
+        el.placeholder = demoPlaceholder;
+      } else if (normalPlaceholder) {
+        el.placeholder = normalPlaceholder;
+      }
+      el.classList.toggle('opacity-50', demo);
+      el.classList.toggle('cursor-not-allowed', demo);
+    };
+    lockInput('cfgApiKey', '線上示範模式已停用（請勿貼上真實 API Key）', '貼上 API Key...');
+    lockInput('cfgFinmindToken', '線上示範模式已停用（請勿貼上真實 FinMind Token）', '選填，未填使用免費公開額度');
+
+    const lockBtnIds = [
+      'cfgSessionOnlyKeys',
+      'btnTestCloudKey',
+      'btnRefreshModels',
+      'btnTestOllama',
+      'btnClearAllKeys',
+      'btnRemoveCurrentKey',
+    ];
+    for (const id of lockBtnIds) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.disabled = demo;
+      el.classList.toggle('opacity-50', demo);
+      el.classList.toggle('cursor-not-allowed', demo);
+    }
+
+    if (demo) {
+      const srcEl = document.getElementById('cfgSourceInfo');
+      if (srcEl) srcEl.textContent = '來源：線上示範模式（已停用金鑰輸入）';
+      const statEl = document.getElementById('cfgModelLoadStatus');
+      if (statEl) {
+        statEl.className = 'text-[11px] text-sky-300';
+        statEl.textContent = '示範模式：使用內建模擬 AI 報告';
+      }
+    }
   }
 
   function syncKeyModalVisibility(preferredModel) {
@@ -1061,6 +1128,11 @@ export function createSharedKeyModal({
   }
 
   function commitSaveConfig() {
+    if (isDemoModeActive()) {
+      document.getElementById('keyConfigModal')?.classList.add('hidden');
+      notify('線上示範模式已停用金鑰儲存；AI 分析會使用內建模擬報告', 'info');
+      return;
+    }
     const prev = getEffectiveConfig();
     const prov = document.getElementById('cfgProvider').value;
     modalActiveProvider = prov;
@@ -1410,6 +1482,7 @@ export function createSharedKeyModal({
       }
     });
     document.getElementById('btnRemoveCurrentKey')?.addEventListener('click', () => {
+      if (isDemoModeActive()) return;
       const prov = document.getElementById('cfgProvider')?.value || modalActiveProvider;
       if (!prov || prov === 'ollama') return;
       openInlineConfirm(
@@ -1439,6 +1512,7 @@ export function createSharedKeyModal({
       );
     });
     document.getElementById('btnClearAllKeys')?.addEventListener('click', () => {
+      if (isDemoModeActive()) return;
       openInlineConfirm(
         '確認清除全部已儲存的 API 金鑰與 FinMind Token？',
         `清除後將影響以下功能：${AFFECTED_FEATURES_TEXT}，並恢復為 FinMind 公開額度。`,
@@ -1461,6 +1535,11 @@ export function createSharedKeyModal({
     });
     document.getElementById('formKeyConfig')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (isDemoModeActive()) {
+        document.getElementById('keyConfigModal')?.classList.add('hidden');
+        notify('線上示範模式已停用金鑰儲存；AI 分析會使用內建模擬報告', 'info');
+        return;
+      }
       const activeProv = document.getElementById('cfgProvider')?.value || modalActiveProvider || 'gemini';
       modalActiveProvider = activeProv;
       const typedAi = sanitizeApiKey(document.getElementById('cfgApiKey')?.value || '');
@@ -1503,6 +1582,7 @@ export function createSharedKeyModal({
       }
     });
     document.getElementById('btnTestOllama')?.addEventListener('click', async () => {
+      if (isDemoModeActive()) return;
       const statEl = document.getElementById('cfgOllamaTestStatus');
       if (statEl) {
         statEl.className = 'text-[11px] text-sky-300';

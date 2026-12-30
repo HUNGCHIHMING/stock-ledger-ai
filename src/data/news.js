@@ -241,6 +241,10 @@ export async function fetchCnyesKeywordDirect(keyword) {
 export async function fetchStockNews(code, stockName = '', opts = {}) {
   const cleanCode = String(code || '').trim().toUpperCase();
   if (!cleanCode) throw new Error('缺少股票代號');
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return demo.getStockNews(cleanCode);
+  }
   const cleanName = String(stockName || '').trim();
   const force = Boolean(opts.force);
   const token = String(opts.finmindToken || '').trim();
@@ -365,6 +369,10 @@ export function classifyMarketNewsTag(item) {
 }
 
 export async function fetchMarketNews(opts = {}) {
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return demo.getMarketNews();
+  }
   const force = Boolean(opts.force);
   if (!force) {
     const hit = loadMarketNewsCache();

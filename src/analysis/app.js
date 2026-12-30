@@ -20,6 +20,7 @@ import {
 } from '../ai/index.js';
 import { escapeHtml } from '../shared/format.js';
 import { onUiPrefsChange } from '../shared/ui_prefs.js';
+import { createPageGuideController } from '../shared/guide_tour.js';
 import {
   WATCHLIST_KEY,
   MANUAL_FIN_KEY,
@@ -417,18 +418,25 @@ function syncAiQuickToggles() {
       badge.textContent = '✨ Claude Prompt Caching 就緒：追問同一份財報／PDF 將自動快取原文（命中後 input 費最高省 90%）';
     } else if (isGemini) {
       badge.textContent = cfg.geminiSearchGrounding
-        ? '🌐 Gemini 追問可複用 PDF 附檔，並搭配 Google 即時聯網搜尋驗證最新訊息'
-        : '💡 Gemini 追問自動沿用既有 PDF 參照不重複上傳（可在上方勾選 🌐 聯網搜尋）';
+        ? '🌐 Gemini 追問可重複使用 PDF 附檔，並搭配 Google 即時連網搜尋驗證最新訊息'
+        : '💡 Gemini 追問自動沿用既有 PDF 參照不重複上傳（可在上方勾選 🌐 連網搜尋）';
     } else {
-      badge.textContent = '延續本次財報數據與分析報告進行多輪追問（OpenAI / Ollama 純文字上下文）';
+      badge.textContent = '延續本次財報資料與分析報告進行多輪追問（OpenAI / Ollama 純文字上下文）';
     }
   }
 }
 
 function updateKeyStatusDot() {
-  const cfg = getEffectiveConfig();
   const dot = document.getElementById('keyStatusDot');
   if (!dot) return;
+  const isDemoMode = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
+  if (isDemoMode) {
+    dot.className = 'w-2 h-2 rounded-full bg-sky-400';
+    dot.title = '示範模式：內建模擬 AI 分析已就緒';
+    syncAiQuickToggles();
+    return;
+  }
+  const cfg = getEffectiveConfig();
   if (cfg.provider === 'ollama' || cfg.apiKey) {
     dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
     dot.title = `已設定 (${cfg.keySource})`;
@@ -611,13 +619,13 @@ function recomputeIndicatorsAndRender(opts = {}) {
     const chgPct = state.diag.changePct;
     const isEtf = isCurrentStockEtf();
     const adjSourceTip = String(state.bundle.priceSource || '').toLowerCase().includes('yahoo')
-      ? '依 Yahoo adjClose 等比前復權計算，最新收盤價維持當下市價'
-      : '依 FinMind 免費除權息／減資／分割事件表計算前復權，最新收盤價維持當下市價';
+      ? '依 Yahoo adjClose 等比前還原計算，最新收盤價維持當下市價'
+      : '依 FinMind 免費除權息／減資／分割事件表計算前還原，最新收盤價維持當下市價';
     chartBanner.innerHTML = `
       <div class="flex flex-wrap items-center gap-2.5">
         <span class="text-base sm:text-lg font-bold text-slate-100">${escapeHtml(state.bundle.code)} ${escapeHtml(state.bundle.name)}</span>
         <span class="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-mono">${escapeHtml(state.bundle.market)}${state.bundle.industry ? ' / ' + escapeHtml(state.bundle.industry) : ''}</span>
-        ${state.priceMode === 'adj' ? `<span id="priceModeAdjBadge" title="${escapeHtml(adjSourceTip)}" class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">還原權息 (前復權)</span>` : ''}
+        ${state.priceMode === 'adj' ? `<span id="priceModeAdjBadge" title="${escapeHtml(adjSourceTip)}" class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">還原權息 (前還原)</span>` : ''}
         ${isEtf ? '<span id="etfNoFinBadge" title="ETF 為指數／主動型基金，無企業月營收與季度財報，已自動隱藏「財報與 AI 解析」頁籤" class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">ETF・無企業財報</span>' : ''}
         ${state.holding && state.holding.shares > 0 ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">本機庫存 ${fmtInt(state.holding.shares)} 股</span>` : ''}
       </div>
@@ -977,6 +985,142 @@ async function init() {
   stockTabs.bindStockTabEvents();
   keyModal.bindKeyModalEvents();
   webAiModal.bindWebAiModalEvents();
+
+  createPageGuideController({
+    getFormulaEntry: (key) => {
+      const d = state.diag || {};
+      const mkt = marketState.bundle || {};
+      const nameLabel = state.bundle ? `${state.bundle.code} ${state.bundle.name}` : state.code;
+      if (key === 'diag-52w' && d.available) {
+        const range = Math.max(0.01, (d.high52 || 0) - (d.low52 || 0));
+        const pos = Math.round(((d.close - d.low52) / range) * 1000) / 10;
+        return {
+          title: '52 週高低點位階',
+          summary: '衡量目前收盤價在過去一年高低區間內的相對位置（0% 最接近低點，100% 最接近高點）。',
+          formulaLines: [
+            `標的：${nameLabel}`,
+            `收盤 ${fmtNum(d.close, 2)} ｜ 52W 低 ${fmtNum(d.low52, 2)} ~ 高 ${fmtNum(d.high52, 2)}`,
+            `位階 = (${fmtNum(d.close, 2)} − ${fmtNum(d.low52, 2)}) ÷ (${fmtNum(d.high52, 2)} − ${fmtNum(d.low52, 2)}) ≈ ${pos}%`,
+          ],
+          tip: '搭配均線乖離率與法人籌碼一起判讀，避免單看高檔或低檔位置。',
+        };
+      }
+      if (key === 'diag-bias' && d.available) {
+        return {
+          title: '20MA 月線 / 60MA 季線乖離率',
+          summary: '表示目前收盤價偏離月線與季線的百分比，用來評估短中期過熱或超跌程度。',
+          formulaLines: [
+            `20MA = ${d.ma20 ? fmtNum(d.ma20, 2) : '--'} → 乖離 ${d.bias20Pct !== null && d.bias20Pct !== undefined ? `${d.bias20Pct >= 0 ? '+' : ''}${d.bias20Pct.toFixed(2)}%` : '--'}`,
+            `60MA = ${d.ma60 ? fmtNum(d.ma60, 2) : '--'} → 乖離 ${d.bias60Pct !== null && d.bias60Pct !== undefined ? `${d.bias60Pct >= 0 ? '+' : ''}${d.bias60Pct.toFixed(2)}%` : '--'}`,
+            '乖離率 = (收盤價 − 均線) ÷ 均線 × 100%',
+          ],
+        };
+      }
+      if (key === 'diag-vol' && d.available) {
+        return {
+          title: '量能比與動能指標',
+          summary: '量能比比較今日成交量與近 5 日平均成交量；大於 1.5x 代表顯著放量。',
+          formulaLines: [
+            `今日量能比 = ${d.volRatio ? `${d.volRatio.toFixed(2)}x` : '--'}`,
+            `KD(9,3,3) = ${d.kdK ?? '--'} / ${d.kdD ?? '--'} ｜ RSI6 = ${d.rsi6 ?? '--'}`,
+          ],
+          tip: '突破壓力時若能帶量（≥ 1.5x），訊號通常較量縮突破可靠。',
+        };
+      }
+      if (key === 'diag-inst' && d.available) {
+        const i5 = d.inst5d;
+        return {
+          title: '三大法人近 5 日籌碼明細',
+          summary: '加總近 5 個交易日外資、投信與自營商的買超／賣超張數，觀察法人短期態度。',
+          formulaLines: i5
+            ? [
+                `外資淨額 = 買 ${fmtInt(i5.foreignBuyLots)} − 賣 ${fmtInt(i5.foreignSellLots)} = ${i5.foreignLots > 0 ? '+' : ''}${fmtInt(i5.foreignLots)} 張`,
+                `投信淨額 = ${i5.trustLots > 0 ? '+' : ''}${fmtInt(i5.trustLots)} 張 ｜ 自營淨額 = ${i5.dealerLots > 0 ? '+' : ''}${fmtInt(i5.dealerLots)} 張`,
+              ]
+            : ['目前尚無近 5 日法人籌碼明細。'],
+        };
+      }
+      if (key === 'tech-local-diag') {
+        return {
+          title: '免 Key 本機快速診斷引擎',
+          summary: '由瀏覽器純本機規則引擎直接依據均線、MACD、KD、RSI、量能與法人籌碼評分，不需任何 API Key。',
+          formulaLines: [
+            '基準分 50 分 → 依多項指標加減分（0～100）',
+            '支撐／壓力／停損價：結合 ATR(14) 與近 20/60 日高低點計算',
+          ],
+          tip: '若要產生更自由語意的報告，可使用「免費網頁 AI 對話」或自備金鑰／本機 Ollama。',
+        };
+      }
+      if (key === 'market-basis' && mkt.basis) {
+        const bs = mkt.basis;
+        return {
+          title: '台指期現貨正逆價差',
+          summary: '台指期價格減去加權指數現貨：正價差偏樂觀，逆價差常反映除息或避險情緒。',
+          formulaLines: [
+            `台指期 ${fmtNum(bs.txClose, 0)} − 加權 ${fmtNum(bs.taiexClose, 0)} = ${bs.points >= 0 ? '+' : ''}${bs.points.toFixed(1)} 點`,
+            `價差百分比 = ${bs.pct >= 0 ? '+' : ''}${bs.pct.toFixed(2)}%`,
+          ],
+        };
+      }
+      if (key === 'market-oi' && Array.isArray(mkt.futuresOi) && mkt.futuresOi.length > 0) {
+        const oi = mkt.futuresOi[mkt.futuresOi.length - 1];
+        return {
+          title: '外資台指期未平倉淨口數',
+          summary: '計算外資多單未平倉減去空單未平倉口數，用來追蹤外資在期貨市場的整體避險／偏多水位。',
+          formulaLines: [
+            `外資多單 ${fmtInt(oi.foreignLongOi || 0)} − 空單 ${fmtInt(oi.foreignShortOi || 0)} = ${oi.foreignOiNet >= 0 ? '+' : ''}${fmtInt(oi.foreignOiNet)} 口`,
+            `較前日變動 = ${oi.foreignOiDiff !== null ? `${oi.foreignOiDiff >= 0 ? '+' : ''}${fmtInt(oi.foreignOiDiff)} 口` : '--'}`,
+          ],
+        };
+      }
+      return null;
+    },
+    steps: [
+      {
+        selector: '#quickDiagGrid',
+        title: '4 秒快速位階診斷列',
+        body: '一眼掌握收盤價、本機持股均價、52 週高低位階、均線乖離率、量能比與三大法人近 5 日籌碼。',
+        tip: '點頂部「ⓘ 引導」可查看每個指標代入當下數字的算式。',
+        beforeShow: () => { if (state.appMode !== 'stock') setAppMode('stock'); },
+      },
+      {
+        selector: '#mainChartWrap',
+        title: '互動 K 線與還原權息圖表',
+        body: '支援日／週／月 K、區間縮放、未還原／還原切換、均線／布林通道與一鍵疊加 AI 支撐壓力價位線。',
+        beforeShow: () => { if (state.appMode !== 'stock') setAppMode('stock'); },
+      },
+      {
+        selector: '#panel-tech',
+        title: '三軌 AI 技術面決策',
+        body: '可免費使用「本機快速診斷」或「免費網頁 AI 對話貼回」，也可在離線正式版綁定自備 API Key 或本機 Ollama。',
+        beforeShow: () => {
+          if (state.appMode !== 'stock') setAppMode('stock');
+          document.querySelector('[data-panel-tab="tech"]')?.click();
+        },
+      },
+      {
+        selector: '#stockPanelTabBar',
+        title: '財報、研究筆記與新聞',
+        body: '切換頁籤即可查看月營收／季報圖表、記錄個人目標價與停損研究筆記，以及追蹤個股相關新聞。',
+        beforeShow: () => { if (state.appMode !== 'stock') setAppMode('stock'); },
+      },
+      {
+        selector: '#marketViewRoot',
+        title: '大盤戰情室',
+        body: '切換至「🌐 大盤」可一次掌握美股前夜風向、加權／櫃買／台指期走勢、正逆價差、三大法人與大盤融資餘額。',
+        beforeShow: () => { if (state.appMode !== 'market') setAppMode('market'); },
+      },
+      {
+        selector: '#twDockSettingsMenu .dock-submenu-panel',
+        title: '共用設定選單與加密備份',
+        body: '集中管理備份／匯出、資安金庫、金鑰與 AI 設定（Gemini / OpenAI / Claude / Ollama）、風格主題（深淺色／紅漲綠跌／密度）、檢查更新、清除重置與登出。',
+        tip: '線上示範模式已停用金鑰輸入避免誤貼，下載離線正式版即可安全綁定。',
+        beforeShow: () => { globalThis.TWStock?.Dock?.openSubmenu?.(); },
+        afterHide: () => { globalThis.TWStock?.Dock?.closeSubmenu?.(); },
+      },
+    ],
+    onStop: () => { globalThis.TWStock?.Dock?.closeSubmenu?.(); },
+  });
 
   const reg = getPluginRegistry();
   if (reg && typeof reg.onChange === 'function') {

@@ -12,12 +12,13 @@
    （Windows PowerShell 若阻擋 `npm.ps1`，請改用 `npm.cmd` 或直接執行 `node`。）
 3. 執行對應測試，確保全部通過：
    ```bash
-   node tests/audit_privacy.mjs
-   node tests/verify_updater.mjs
-   node tests/verify_vault.mjs
-   node tests/verify_engine.mjs
-   node tests/verify_analysis_engine.mjs
-   node tests/e2e_suite.mjs
+   npm test   # 含 audit_privacy、verify_updater、verify_vault、verify_engine、verify_analysis_engine、verify_demo、verify_guide_tour、e2e_suite
+   ```
+4. 其他常用開發腳本：
+   ```bash
+   npm run build:demo        # 打包獨立線上互動示範版至 dist/demo-site/（不影響正式離線 ZIP）
+   npm run demo:fetch-real   # 抓取公開台股歷史快照供本機示範建置（輸出不進 Git）
+   npm run guide:shots       # 重產 docs/images/guide/*.webp 6 張編號介面圖解
    ```
 
 ## 檔案與格式規範

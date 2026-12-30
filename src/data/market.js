@@ -69,6 +69,16 @@ function applyMarketMemOverlay(bundle, today) {
 
 export async function fetchMarketHistoryBackfill(key, currentBundle, targetStart, opts = {}) {
   const normKey = key === 'tpex' || key === 'tx' ? key : 'taiex';
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    if (normKey === 'tx') {
+      const day = currentBundle?.txDay || [];
+      const night = currentBundle?.txNight || [];
+      return { key: normKey, txDay: day, txNight: night, candles: day, fullHistoryLoaded: true, chunksFetched: 0, rateLimited: false, aborted: false };
+    }
+    const c = normKey === 'tpex' ? (currentBundle?.tpex || []) : (currentBundle?.taiex || []);
+    return { key: normKey, candles: c, fullHistoryLoaded: true, chunksFetched: 0, rateLimited: false, aborted: false };
+  }
   const today = todayLocalISO();
   const token = String(opts.finmindToken || '').trim();
   const signal = opts.signal || null;
@@ -282,6 +292,10 @@ export function calcPeriodReturnPct(candles, lookbackBars) {
 }
 
 export async function fetchMarketBundle(opts = {}) {
+  const demo = globalThis.TWStockDemo;
+  if (demo && typeof demo.isActive === 'function' && demo.isActive()) {
+    return demo.getMarketBundle();
+  }
   const today = todayLocalISO();
   const token = String(opts.finmindToken || '').trim();
   const force = Boolean(opts.force);
