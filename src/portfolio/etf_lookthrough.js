@@ -51,38 +51,99 @@ function parseWeightToken(token) {
   return val;
 }
 
+function splitRowTokens(line) {
+  if (line.includes('\t')) {
+    return line.split('\t').map((s) => s.trim()).filter(Boolean);
+  }
+  if (line.includes(',')) {
+    return line.split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  }
+  return line.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+}
+
 export function parseEtfHoldingsText(rawText) {
   const lines = String(rawText || '').replace(/\r/g, '').split('\n');
+  const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
   const merged = new Map();
   let skippedLines = 0;
+  const NEXT_CODE_ROW_RE = /^(?:[0-9]{4,6}[A-Z]?|[A-Z]{1,5}(?:\.[A-Z]{1,2})?)[\t,\s]+/i;
+  const HEADER_WORD_RE = /代號|代碼|成分股|標的|名稱|權重|持股比例|投資比例|股數|權值/;
+  const US_STOP_WORDS_RE = /^(TW|OTC|ETF|ADR|KY|DR|USD|TWD|INC|LTD|CORP|PLC|CO|NV|SA|AG|SE)$/i;
+  const CODE_STOP_WORDS_RE = /^(TW|OTC|ETF|USD|TWD|NO|CODE|NAME|QTY)$/i;
+  const METRIC_CELL_RE = /^(?:[+-]?[\d,.]+%?|--|-|N\/A)$/i;
+  const PCT_TOKEN_RE = /^\d+(?:\.\d+)?%$/;
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) continue;
+  const isStandaloneCode = (s) =>
+    !s.includes('\t') &&
+    !s.includes(',') &&
+    !/\s/.test(s) &&
+    SYMBOL_CODE_RE.test(s.toUpperCase()) &&
+    !CODE_STOP_WORDS_RE.test(s.toUpperCase());
+
+  const isStandaloneName = (s) =>
+    !s.includes('\t') &&
+    !s.includes(',') &&
+    !s.includes('%') &&
+    !/^[+\d,.%-]+$/.test(s) &&
+    !/[(（][A-Za-z0-9.]{1,8}[)）]/.test(s) &&
+    !HEADER_WORD_RE.test(s) &&
+    !SYMBOL_CODE_RE.test(s.toUpperCase()) &&
+    !splitRowTokens(s).some((t) => /^\d+(?:\.\d+)?$/.test(t.replace(/,/g, '')));
+
+  const isNumericMetricsRow = (s) => {
+    const toks = splitRowTokens(s);
+    if (toks.length < 2) return false;
+    if (!toks.every((t) => METRIC_CELL_RE.test(t))) return false;
+    if (toks.some((t) => PCT_TOKEN_RE.test(t.replace(/,/g, '')))) return true;
+    return toks.length >= 3 && toks.some((t) => Number.isFinite(parseWeightToken(t)));
+  };
+
+  // 預整併多行一筆格式（如玩股網實測：股名 \n 代號 \n 數據列）
+  const entries = [];
+  for (let i = 0; i < nonEmptyLines.length; i++) {
+    const cur = nonEmptyLines[i];
+    const next = i + 1 < nonEmptyLines.length ? nonEmptyLines[i + 1] : '';
+    const next2 = i + 2 < nonEmptyLines.length ? nonEmptyLines[i + 2] : '';
+
+    if (next && next2 && isStandaloneName(cur) && isStandaloneCode(next) && isNumericMetricsRow(next2)) {
+      entries.push({ line: next2, presetCode: next.toUpperCase(), presetName: cur });
+      i += 2;
+      continue;
+    }
+    if (next && isStandaloneCode(cur) && isNumericMetricsRow(next)) {
+      entries.push({ line: next, presetCode: cur.toUpperCase(), presetName: '' });
+      i += 1;
+      continue;
+    }
+    if (next && isStandaloneName(cur) && NEXT_CODE_ROW_RE.test(next)) {
+      entries.push({ line: next, presetCode: '', presetName: cur });
+      i += 1;
+      continue;
+    }
+    entries.push({ line: cur, presetCode: '', presetName: '' });
+  }
+
+  for (const entry of entries) {
+    const { line, presetCode, presetName } = entry;
 
     // 先處理「名稱(代號) 權重%」格式
-    const parenMatch = /^(.+?)[(（]([A-Za-z0-9.]{1,8})[)）][\s,\t]+(\d+(?:\.\d+)?)\s*%?$/.exec(line);
-    if (parenMatch) {
-      const name = parenMatch[1].trim();
-      const code = parenMatch[2].trim().toUpperCase();
-      const weight = parseFloat(parenMatch[3]);
-      if (SYMBOL_CODE_RE.test(code) && Number.isFinite(weight) && weight > 0 && weight <= 100) {
-        const prev = merged.get(code);
-        if (prev) prev.weight = Math.round((prev.weight + weight) * 1000) / 1000;
-        else merged.set(code, { code, name: name || code, weight: Math.round(weight * 1000) / 1000 });
-        continue;
+    if (!presetCode) {
+      const parenMatch = /^(.+?)[(（]([A-Za-z0-9.]{1,8})[)）][\s,\t]+(\d+(?:\.\d+)?)\s*%?$/.exec(line);
+      if (parenMatch) {
+        const name = parenMatch[1].trim();
+        const code = parenMatch[2].trim().toUpperCase();
+        const weight = parseFloat(parenMatch[3]);
+        if (SYMBOL_CODE_RE.test(code) && Number.isFinite(weight) && weight > 0 && weight <= 100) {
+          const prev = merged.get(code);
+          if (prev) prev.weight = Math.round((prev.weight + weight) * 1000) / 1000;
+          else merged.set(code, { code, name: name || code, weight: Math.round(weight * 1000) / 1000 });
+          continue;
+        }
       }
     }
 
     // 分隔欄位：優先 TSV，次之 CSV，否則以多空白／空白拆解
-    let tokens;
-    if (line.includes('\t')) {
-      tokens = line.split('\t').map((s) => s.trim()).filter(Boolean);
-    } else if (line.includes(',')) {
-      tokens = line.split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean);
-    } else {
-      tokens = line.split(/\s+/).map((s) => s.trim()).filter(Boolean);
-    }
+    const tokens = splitRowTokens(line);
 
     if (tokens.length < 2) {
       skippedLines++;
@@ -90,49 +151,78 @@ export function parseEtfHoldingsText(rawText) {
     }
 
     // 略過明顯的標題列
-    const joined = tokens.join(' ');
-    const hasHeaderWord = /代號|代碼|成分股|標的|名稱|權重|持股比例|投資比例|股數|權值/.test(joined);
-    const hasPctToken = tokens.some((t) => /^\d+(?:\.\d+)?%$/.test(t.replace(/,/g, '')));
-    if (hasHeaderWord && !hasPctToken) {
-      skippedLines++;
-      continue;
+    if (!presetCode) {
+      const joined = tokens.join(' ');
+      const hasHeaderWord = HEADER_WORD_RE.test(joined);
+      const hasPctToken = tokens.some((t) => PCT_TOKEN_RE.test(t.replace(/,/g, '')));
+      if (hasHeaderWord && !hasPctToken) {
+        skippedLines++;
+        continue;
+      }
     }
 
-    // 先支援單一儲存格內的複合格式：「台積電(2330)」或「2330 台積電」
-    let code = '';
-    let nameFromCell = '';
+    // 先支援單一儲存格內的複合格式：「台積電(2330)」、「2330 台積電」、「台積電 2330」、「台積電2330」、「輝達 NVDA」
+    let code = presetCode || '';
+    let nameFromCell = presetCode ? presetName : '';
     let codeIdx = -1;
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      const cellParen = /^(.+?)[(（]([A-Za-z0-9.]{1,8})[)）]$/.exec(tok);
-      if (cellParen && SYMBOL_CODE_RE.test(cellParen[2].toUpperCase())) {
-        nameFromCell = cellParen[1].trim();
-        code = cellParen[2].toUpperCase();
-        codeIdx = i;
-        break;
-      }
-      const cellPair = /^([0-9]{4,6}[A-Z]?)\s+(.+)$/.exec(tok);
-      if (cellPair) {
-        code = cellPair[1].toUpperCase();
-        nameFromCell = cellPair[2].trim();
-        codeIdx = i;
-        break;
-      }
-    }
-
-    // 尋找股票代號（跳過純 1~2 位序號）
-    if (codeIdx === -1) {
+    if (!presetCode) {
       for (let i = 0; i < tokens.length; i++) {
-        const tok = tokens[i].toUpperCase();
-        if (i === 0 && /^\d{1,2}$/.test(tok) && tokens.length >= 3) continue;
-        if (/^\d{4,6}[A-Z]?$/.test(tok)) {
+        const tok = tokens[i];
+        const cellParen = /^(.+?)[(（]([A-Za-z0-9.]{1,8})[)）]$/.exec(tok);
+        if (cellParen && SYMBOL_CODE_RE.test(cellParen[2].toUpperCase())) {
+          nameFromCell = cellParen[1].trim();
+          code = cellParen[2].toUpperCase();
           codeIdx = i;
-          code = tok;
           break;
         }
-        if (codeIdx === -1 && /^[A-Z]{1,5}(?:\.[A-Z]{1,2})?$/.test(tok) && !/^(TW|OTC|ETF|USD|TWD|NO|CODE|NAME|QTY)$/i.test(tok)) {
+        const cellPair = /^([0-9]{4,6}[A-Z]?)\s+(.+)$/.exec(tok);
+        if (cellPair) {
+          code = cellPair[1].toUpperCase();
+          nameFromCell = cellPair[2].trim();
           codeIdx = i;
-          code = tok;
+          break;
+        }
+        const cellNameTwCode = /^(.+?)\s+([0-9]{4,6}[A-Z]?)$/.exec(tok);
+        if (cellNameTwCode && !/^\d+$/.test(cellNameTwCode[1].trim())) {
+          nameFromCell = cellNameTwCode[1].trim();
+          code = cellNameTwCode[2].toUpperCase();
+          codeIdx = i;
+          break;
+        }
+        const cellNoSpaceTwCode = /^([\u4e00-\u9fff].*?)([0-9]{4,6}[A-Z]?)$/.exec(tok);
+        if (cellNoSpaceTwCode && cellNoSpaceTwCode[1].trim()) {
+          nameFromCell = cellNoSpaceTwCode[1].trim();
+          code = cellNoSpaceTwCode[2].toUpperCase();
+          codeIdx = i;
+          break;
+        }
+        const cellNameUsCode = /^(.+?)\s+([A-Z]{2,5}(?:\.[A-Z]{1,2})?)$/.exec(tok);
+        if (
+          cellNameUsCode &&
+          !/^\d+$/.test(cellNameUsCode[1].trim()) &&
+          !US_STOP_WORDS_RE.test(cellNameUsCode[2])
+        ) {
+          nameFromCell = cellNameUsCode[1].trim();
+          code = cellNameUsCode[2].toUpperCase();
+          codeIdx = i;
+          break;
+        }
+      }
+
+      // 尋找股票代號（跳過純 1~2 位序號）
+      if (codeIdx === -1) {
+        for (let i = 0; i < tokens.length; i++) {
+          const tok = tokens[i].toUpperCase();
+          if (i === 0 && /^\d{1,2}$/.test(tok) && tokens.length >= 3) continue;
+          if (/^\d{4,6}[A-Z]?$/.test(tok)) {
+            codeIdx = i;
+            code = tok;
+            break;
+          }
+          if (codeIdx === -1 && /^[A-Z]{1,5}(?:\.[A-Z]{1,2})?$/.test(tok) && !CODE_STOP_WORDS_RE.test(tok)) {
+            codeIdx = i;
+            code = tok;
+          }
         }
       }
     }
@@ -141,7 +231,7 @@ export function parseEtfHoldingsText(rawText) {
     let weightIdx = -1;
     for (let i = tokens.length - 1; i >= 0; i--) {
       if (i === codeIdx) continue;
-      if (/^\d+(?:\.\d+)?%$/.test(tokens[i].replace(/,/g, ''))) {
+      if (PCT_TOKEN_RE.test(tokens[i].replace(/,/g, ''))) {
         const w = parseWeightToken(tokens[i]);
         if (Number.isFinite(w)) {
           weightIdx = i;
@@ -174,15 +264,20 @@ export function parseEtfHoldingsText(rawText) {
 
     // 名稱取非代號、非權重、非純數字/股數欄位
     let name = nameFromCell;
-    if (!name) {
+    if (!name && !presetCode) {
       for (let i = 0; i < tokens.length; i++) {
         if (i === codeIdx || i === weightIdx) continue;
         if (i === 0 && /^\d{1,2}$/.test(tokens[i])) continue;
         const t = tokens[i];
-        if (/^[\d,.%-]+$/.test(t)) continue;
+        if (/^[+\d,.%-]+$/.test(t)) continue;
         name = t;
         break;
       }
+    }
+
+    // 玩股網等複製時若股名與代號拆成兩行，補回前一行暫存的股名
+    if (!name && codeIdx === 0 && presetName) {
+      name = presetName;
     }
 
     // 若整列無明確代號（如 MoneyDJ 只顯示「股票名稱 投資比例(%) 股數」），嘗試用名稱反查字典
@@ -420,7 +515,7 @@ export function createEtfWeightsController(ctx) {
       } else if (info && info.source === 'custom') {
         metaEl.textContent = `${activeCode}｜已設定 ${info.holdings.length} 檔成分股（更新：${info.updatedAt || '--'}，存於本機金庫）`;
       } else {
-        metaEl.textContent = `${activeCode}｜尚未設定成分股比例（點「開啟 MoneyDJ 成分股頁」複製表格貼上，未設定時維持單檔計算）`;
+        metaEl.textContent = `${activeCode}｜尚未設定成分股比例（點「玩股網成分股（推薦）」或「MoneyDJ（備援）」複製表格貼上，未設定時維持單檔計算）`;
       }
     }
 
@@ -504,6 +599,8 @@ export function createEtfWeightsController(ctx) {
     const safeCode = String(code || '0050').trim().toUpperCase() || '0050';
     const dj = document.getElementById('linkEtfMoneyDj');
     if (dj) dj.href = `https://www.moneydj.com/ETF/X/Basic/Basic0007a.xdjhtm?etfid=${encodeURIComponent(safeCode)}.TW`;
+    const wg = document.getElementById('linkEtfWantGoo');
+    if (wg) wg.href = `https://www.wantgoo.com/stock/etf/${encodeURIComponent(safeCode.toLowerCase())}/constituent`;
   }
 
   function applyParsedText(raw) {
@@ -511,7 +608,7 @@ export function createEtfWeightsController(ctx) {
     const res = parseEtfHoldingsText(raw);
     if (!res.holdings.length) {
       if (msgEl) {
-        msgEl.textContent = '未能辨識出有效的成分股列，請確認格式如「2330 台積電 56.2%」或從 MoneyDJ／投信表格貼上。';
+        msgEl.textContent = '未能辨識出有效的成分股列，請確認格式如「2330 台積電 56.2%」或從玩股網（推薦）／MoneyDJ（備援）／投信表格貼上。';
         msgEl.className = 'text-[11px] text-amber-400';
       }
       return;

@@ -270,11 +270,15 @@ function updateSegmentedButtons() {
   }
 }
 
+const NOTES_STORAGE_KEY = 'tw_stock_analysis_notes_v1';
+let latestNotesByCode = {};
+
 const ctx = {
   uiState,
   getAppData: () => appData,
   setAppData: (next) => { appData = next; },
   getLatestSummary: () => latestSummary,
+  getNotesByCode: () => latestNotesByCode,
   getVault: () => globalThis.TWStockVault,
   fmtInt,
   fmtNum,
@@ -416,7 +420,9 @@ function switchTab(tabName) {
 }
 
 function recomputeAndRenderAll() {
-  latestSummary = calcPortfolioSummary(appData, uiState.costMethod, todayLocalISO());
+  const rawNotes = storage.readVaultJsonSafe(NOTES_STORAGE_KEY, {});
+  latestNotesByCode = rawNotes && typeof rawNotes === 'object' && !Array.isArray(rawNotes) ? rawNotes : {};
+  latestSummary = calcPortfolioSummary(appData, uiState.costMethod, todayLocalISO(), latestNotesByCode);
   updateSegmentedButtons();
   tables.populateStockDatalistAndCategoryFilter();
 
@@ -845,9 +851,69 @@ const HELP_TIPS = {
 let activeHelpTipAnchor = null;
 let helpTipPinned = false;
 
+function buildTargetOriginPopoverHtml(code) {
+  const m = latestSummary && Array.isArray(latestSummary.stockMetrics)
+    ? latestSummary.stockMetrics.find((x) => x.code === code)
+    : null;
+  if (!m || !m.targetPrice || !m.targetPriceMeta) return '';
+  const meta = m.targetPriceMeta;
+  const isHit = m.currentPrice >= m.targetPrice;
+  const gapPct = m.currentPrice > 0 ? ((m.targetPrice - m.currentPrice) / m.currentPrice) * 100 : null;
+  const anaUrl = `analysis.html?code=${encodeURIComponent(m.code)}&tab=analysis`;
+  const scopeNote = meta.fromNotes
+    ? '資料來源：看盤頁「📝 基本面與展望」分頁（與「技術分析」分頁的 TP1／TP2 停利價各自獨立）'
+    : '資料來源：帳務本舊欄位（stock.analysis），非看盤頁「技術分析」分頁';
+  const statusLine = isHit
+    ? `帳務現價 $${fmtNum(m.currentPrice, 2)} ≥ 目標價 $${fmtNum(m.targetPrice, 1)} → 觸發「🎯 達目標價」`
+    : gapPct !== null
+      ? `帳務現價 $${fmtNum(m.currentPrice, 2)} 距目標價 $${fmtNum(m.targetPrice, 1)} 空間 ${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(2)}%`
+      : `目標價 $${fmtNum(m.targetPrice, 1)}`;
+  const showAlts =
+    Array.isArray(meta.alternatives) &&
+    meta.alternatives.length > 0 &&
+    (meta.alternatives.length > 1 || meta.alternatives[0].provider !== meta.sourceKey);
+  const altsHtml = showAlts
+    ? `<div class="tp-pop-alts">
+        <div class="tp-pop-alts-title">「基本面與展望」分頁已存目標價對照（${meta.hasBothLocalAndAi ? '本機與 AI 皆有紀錄' : `共 ${meta.alternatives.length} 組`}）</div>
+        ${meta.alternatives
+          .map(
+            (alt) => `<div class="tp-pop-alt-item">
+              <div class="tp-pop-alt-head">
+                <span class="font-medium">${alt.icon} ${escapeHtml(alt.modelTag || alt.shortLabel)}${alt.updatedAt ? ` <span class="tp-pop-alt-ts font-mono">${escapeHtml(alt.updatedAt)}</span>` : ''}</span>
+                <span class="tabular-nums font-semibold whitespace-nowrap">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="tp-pop-active-tag">目前採用</span>' : ''}</span>
+              </div>
+              <div class="tp-pop-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>
+            </div>`
+          )
+          .join('')}
+      </div>`
+    : '';
+  return `<a href="${escapeHtml(anaUrl)}" class="tp-pop-card-link" title="點擊前往 ${escapeHtml(m.code)} 基本面與展望分頁">
+    <div class="tp-pop-header">
+      <div class="font-semibold">目標價 $${fmtNum(m.targetPrice, 1)}（${escapeHtml(m.code)} ${escapeHtml(m.name)}）</div>
+      <div class="flex flex-wrap items-center gap-1.5 mt-1">
+        <span class="tp-origin-badge ${meta.badgeClass}">${meta.icon} ${escapeHtml(meta.label)}</span>
+        ${meta.modelTag && meta.modelTag !== meta.label ? `<span class="text-[10px] opacity-75">${escapeHtml(meta.modelTag)}</span>` : ''}
+        ${meta.updatedAt ? `<span class="text-[10px] opacity-70 font-mono">${escapeHtml(meta.updatedAt)}</span>` : ''}
+      </div>
+    </div>
+    <div class="tp-pop-scope-note">${escapeHtml(scopeNote)}</div>
+    <div class="tp-pop-status ${isHit ? 'rise-text' : ''}">${escapeHtml(statusLine)}</div>
+    <div class="tp-pop-basis-wrap">
+      <div class="tp-pop-section-title">計算依據</div>
+      <div class="tp-pop-basis">${escapeHtml(meta.basis)}</div>
+    </div>
+    ${altsHtml}
+    <div class="tp-pop-cta">📝 點擊此卡片直接前往「基本面與展望」切換來源或修改目標價 →</div>
+  </a>`;
+}
+
 function hideHelpPopover() {
   const pop = document.getElementById('floatingHelpPopover');
-  if (pop) pop.classList.add('hidden');
+  if (pop) {
+    pop.classList.add('hidden');
+    pop.classList.remove('help-tip-popover--wide');
+  }
   activeHelpTipAnchor = null;
   helpTipPinned = false;
 }
@@ -855,18 +921,20 @@ function hideHelpPopover() {
 function showHelpPopover(anchor, pinned = false) {
   const pop = document.getElementById('floatingHelpPopover');
   if (!pop || !anchor) return;
-  const key = anchor.dataset.helpTip;
-  const html = HELP_TIPS[key];
+  const originCode = anchor.dataset.targetOriginCode;
+  const isTargetOrigin = Boolean(originCode);
+  const html = isTargetOrigin ? buildTargetOriginPopoverHtml(originCode) : HELP_TIPS[anchor.dataset.helpTip];
   if (!html) return;
 
   pop.innerHTML = html;
+  pop.classList.toggle('help-tip-popover--wide', isTargetOrigin);
   pop.classList.remove('hidden');
   activeHelpTipAnchor = anchor;
   helpTipPinned = pinned;
 
   const rect = anchor.getBoundingClientRect();
-  const popW = pop.offsetWidth || 290;
-  const popH = pop.offsetHeight || 110;
+  const popW = pop.offsetWidth || (isTargetOrigin ? 390 : 290);
+  const popH = pop.offsetHeight || (isTargetOrigin ? 180 : 110);
   const pad = 10;
 
   let left = rect.left + rect.width / 2 - popW / 2;
@@ -882,20 +950,21 @@ function showHelpPopover(anchor, pinned = false) {
 }
 
 function bindHelpTipPopover() {
+  const tipSelector = '[data-help-tip], [data-target-origin-code]';
   document.addEventListener('mouseover', (e) => {
-    const btn = e.target.closest?.('[data-help-tip]');
+    const btn = e.target.closest?.(tipSelector);
     if (!btn || helpTipPinned) return;
     showHelpPopover(btn, false);
   });
   document.addEventListener('mouseout', (e) => {
-    const btn = e.target.closest?.('[data-help-tip]');
+    const btn = e.target.closest?.(tipSelector);
     if (!btn || helpTipPinned) return;
     const rel = e.relatedTarget;
     if (rel && (btn.contains(rel) || document.getElementById('floatingHelpPopover')?.contains(rel))) return;
     hideHelpPopover();
   });
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest?.('[data-help-tip]');
+    const btn = e.target.closest?.(tipSelector);
     if (btn) {
       e.preventDefault();
       e.stopPropagation();
@@ -909,6 +978,15 @@ function bindHelpTipPopover() {
   window.addEventListener('scroll', () => {
     if (activeHelpTipAnchor && !helpTipPinned) hideHelpPopover();
   }, true);
+  const popEl = document.getElementById('floatingHelpPopover');
+  if (popEl) {
+    popEl.addEventListener('mouseleave', (e) => {
+      if (helpTipPinned) return;
+      const rel = e.relatedTarget;
+      if (rel && activeHelpTipAnchor && activeHelpTipAnchor.contains(rel)) return;
+      hideHelpPopover();
+    });
+  }
 }
 
 if (typeof document !== 'undefined') {

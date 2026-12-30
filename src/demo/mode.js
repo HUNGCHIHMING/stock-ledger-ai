@@ -10,8 +10,8 @@ import { getDemoSnapshotMeta } from './seed_market.js';
 export const DEMO_SESSION_KEY = 'twstock_demo_vault_session_v1';
 export const DEMO_UI_PREFS_KEY = 'twstock_demo_ui_prefs_v1';
 const PORTFOLIO_KEY = 'tw_stock_portfolio_v1';
-const WATCHLIST_KEY = 'tw_stock_watchlist_v1';
-const NOTES_KEY = 'tw_stock_notes_v1';
+const WATCHLIST_KEY = 'tw_stock_analysis_watchlist_v1';
+const NOTES_KEY = 'tw_stock_analysis_notes_v1';
 
 let fallbackMemStore = null;
 

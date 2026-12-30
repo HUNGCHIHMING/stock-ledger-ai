@@ -813,14 +813,18 @@ export async function getDemoCloudAiResult(kind, ctx = {}, nowDate = new Date())
   }
 
   if (kind === 'outlook') {
+    const closePx = Number(ctx.closePrice) || 0;
+    const sugTarget = closePx > 0 ? Math.round(closePx * 1.16) : null;
+    const sugStop = closePx > 0 ? Math.round(closePx * 0.9) : null;
     return {
       outlookObj: {
-        rating: '正向偏樂觀',
-        score: 76,
-        summary: `【示範模擬】${name}（${code}）受惠於核心產業需求擴張與技術門檻，未來 2～4 季營運具支撐力道。`,
-        catalysts: ['新一代產品線放量貢獻營收', '主要客戶資本支出持續增加', '高毛利業務比重逐季拉升'],
-        risks: ['總體經濟與利率政策波動', '匯率與原料成本變化', '市場評價偏高後的修正風險'],
-        metricsToWatch: ['月營收年增率 (YoY)', '單季毛利率與營益率', '法說會資本支出指引'],
+        thesis: `【示範模擬】${name}（${code}）受惠於核心產業需求擴張與技術門檻，長期競爭優勢明確。`,
+        outlook: `【示範模擬】未來 2～4 季營運具支撐力道，持續追蹤月營收年增率 (YoY)、單季毛利率與法說會資本支出指引。`,
+        catalysts: '1. 新一代產品線放量貢獻營收\n2. 主要客戶資本支出持續增加\n3. 高毛利業務比重逐季拉升',
+        risks: '1. 總體經濟與利率政策波動\n2. 匯率與原料成本變化\n3. 市場評價偏高後的修正風險',
+        suggestedTargetPrice: sugTarget,
+        targetPriceBasis: '【示範模擬】以現價基準搭配產業成長率與合理本益比區間估算',
+        suggestedStopLoss: sugStop,
       },
       modelTag: '[示範模擬] Gemini',
       sources: [],

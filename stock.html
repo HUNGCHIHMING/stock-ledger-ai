@@ -952,7 +952,7 @@
           <h3 class="text-base font-bold">✨ 推算歷史配息與配股（預覽勾選入帳）</h3>
           <p id="divInferStatus" class="text-xs text-slate-500 dark:text-slate-400">依除權息交易日前一日收盤多方持股（現股＋融資）精算，並自動比對防重複</p>
         </div>
-        <button id="btnCloseDivInferModal" type="button" class="px-2.5 py-1 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕ 關閉</button>
+        <button id="btnCloseDivInferModal" type="button" class="px-2.5 py-1 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 whitespace-nowrap shrink-0">✕ 關閉</button>
       </div>
 
       <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs bg-slate-50/70 dark:bg-slate-900/40">
@@ -1054,9 +1054,9 @@
       <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
         <div>
           <h3 class="text-base font-bold">⚙ ETF 成分股比例（集中度穿透設定）</h3>
-          <p id="etfWeightsMeta" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">選擇 ETF 後可貼上 MoneyDJ／投信表格文字或手動調整比例，加密存入本機金庫</p>
+          <p id="etfWeightsMeta" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">選擇 ETF 後可貼上玩股網（推薦）／MoneyDJ（備援）／投信表格文字或手動調整比例，加密存入本機金庫</p>
         </div>
-        <button id="btnCloseEtfWeightsModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700">✕ 關閉</button>
+        <button id="btnCloseEtfWeightsModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 whitespace-nowrap shrink-0">✕ 關閉</button>
       </div>
 
       <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/70 dark:bg-slate-900/40 shrink-0">
@@ -1073,12 +1073,13 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-semibold text-slate-700 dark:text-slate-200">📋 貼上成分股明細批次解析</span>
             <div class="flex flex-wrap items-center gap-1.5">
-              <a id="linkEtfMoneyDj" href="https://www.moneydj.com/ETF/X/Basic/Basic0007a.xdjhtm?etfid=0050.TW" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:border-sky-500 border border-slate-300 dark:border-slate-700 text-sky-400 font-medium transition">↗ 開啟 MoneyDJ 成分股頁</a>
+              <a id="linkEtfWantGoo" href="https://www.wantgoo.com/stock/etf/0050/constituent" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 text-sky-400 border border-sky-500/40 font-semibold transition">↗ 玩股網成分股（推薦）</a>
+              <a id="linkEtfMoneyDj" href="https://www.moneydj.com/ETF/X/Basic/Basic0007a.xdjhtm?etfid=0050.TW" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:border-sky-500 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium transition">↗ MoneyDJ（備援）</a>
               <button id="btnEtfWeightsPasteClip" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-400 border border-emerald-500/40 font-semibold transition">📋 貼上剪貼簿並解析</button>
               <button id="btnEtfWeightsParse" type="button" class="px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 text-sky-400 border border-sky-500/40 font-semibold transition">🔍 解析並帶入</button>
             </div>
           </div>
-          <textarea id="etfWeightsPasteInput" rows="3" placeholder="可直接複製 MoneyDJ／投信官網表格貼上，或輸入：&#10;2330 台積電 56.23%&#10;2454 聯發科 4.85%"
+          <textarea id="etfWeightsPasteInput" rows="3" placeholder="可直接複製玩股網（推薦）／MoneyDJ（備援）／投信官網表格貼上，或輸入：&#10;2330 台積電 56.23%&#10;2454 聯發科 4.85%"
             class="w-full rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-950/60 border border-slate-300 dark:border-slate-700 font-mono text-[11px] leading-relaxed"></textarea>
           <div id="etfWeightsParseMsg" class="text-[11px] text-slate-400"></div>
         </div>

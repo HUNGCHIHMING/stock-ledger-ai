@@ -1,4 +1,5 @@
 import { escapeHtml } from '../shared/format.js';
+import { resolveStockAnalysis } from '../shared/target_price_meta.js';
 import {
   lookupStockByCode,
   lookupStockByName,
@@ -114,13 +115,14 @@ export function createTablesManager(ctx) {
     const { uiState, fmtInt, fmtNum, fmtSigned, fmtPct, pnlClass, showToast } = ctx;
     const q = uiState.searchQuery.trim().toLowerCase();
     const stockMap = new Map(appData.stocks.map((st) => [st.code, st]));
+    const notesByCode = (typeof ctx.getNotesByCode === 'function' ? ctx.getNotesByCode() : null) || {};
 
     let rows = latestSummary.stockMetrics.filter((m) => {
       if (uiState.holdingOnly && !(m.hasPosition || m.shares > 0)) return false;
       if (uiState.categoryFilter !== 'ALL' && m.category !== uiState.categoryFilter) return false;
       if (q) {
         const st = stockMap.get(m.code) || {};
-        const ana = st.analysis || {};
+        const { analysis: ana } = resolveStockAnalysis(st, notesByCode);
         const text = `${m.code} ${m.name} ${m.category} ${ana.thesis || ''} ${ana.outlook || ''}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
@@ -148,8 +150,13 @@ export function createTablesManager(ctx) {
     tbody.innerHTML = rows
       .map((m) => {
         const st = stockMap.get(m.code) || {};
-        const ana = st.analysis || {};
+        const { analysis: ana } = resolveStockAnalysis(st, notesByCode);
         const hasPos = m.hasPosition || m.shares > 0;
+        const tpMeta = m.targetPriceMeta || null;
+        const tpOriginBtn =
+          m.targetPrice && tpMeta && tpMeta.sourceKey
+            ? `<button type="button" class="tp-origin-badge ${tpMeta.badgeClass}" data-target-origin-code="${escapeHtml(m.code)}" aria-label="查看 ${escapeHtml(m.code)} 目標價來源與算式">${tpMeta.icon} ${escapeHtml(tpMeta.shortLabel)}${tpMeta.hasBothLocalAndAi ? '·雙源' : (tpMeta.alternatives.length > 1 ? `·${tpMeta.alternatives.length}源` : '')}</button>`
+            : '';
         let alertBadge = '';
         if (m.targetPrice && m.currentPrice >= m.targetPrice) {
           alertBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded rise-bg border font-semibold">🎯 達目標價</span>`;
@@ -175,7 +182,7 @@ export function createTablesManager(ctx) {
         const progHtml =
           (m.targetPrice && m.targetProgressPct !== null) || divBadge || maintBadge
             ? `<div class="flex items-center flex-wrap gap-1.5 mb-1">
-                ${m.targetPrice && m.targetProgressPct !== null ? `<div class="flex-1 min-w-[60px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ${m.currentPrice >= m.targetPrice ? 'bg-rose-500' : 'bg-sky-500'}" style="width:${Math.min(100, Math.max(0, m.targetProgressPct)).toFixed(0)}%"></div></div><span class="text-[10px] tabular-nums text-slate-400">目標 ${fmtNum(m.targetPrice, 1)}</span>` : ''}
+                ${m.targetPrice && m.targetProgressPct !== null ? `<div class="flex-1 min-w-[60px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ${m.currentPrice >= m.targetPrice ? 'bg-rose-500' : 'bg-sky-500'}" style="width:${Math.min(100, Math.max(0, m.targetProgressPct)).toFixed(0)}%"></div></div><span class="text-[10px] tabular-nums text-slate-400">目標 ${fmtNum(m.targetPrice, 1)}</span>${tpOriginBtn}` : ''}
                 ${maintBadge}${alertBadge}${divBadge}
               </div>`
             : '';
@@ -235,7 +242,10 @@ export function createTablesManager(ctx) {
       .join('');
 
     tbody.querySelectorAll('.stock-row').forEach((tr) => {
-      tr.addEventListener('click', () => ctx.drawer.openDrawer(tr.dataset.code));
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest?.('.tp-origin-badge')) return;
+        ctx.drawer.openDrawer(tr.dataset.code);
+      });
     });
 
     tbody.querySelectorAll('.stock-analysis-link, .inline-price-cell').forEach((el) => {

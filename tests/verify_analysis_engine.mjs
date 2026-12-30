@@ -2756,6 +2756,120 @@ try {
     assert.strictEqual((mktPrompt.match(/<\/untrusted_external_data>/g) || []).length, 2, 'Only rule mention and one legitimate closing tag must remain in market prompt');
   }
 
+  // 13) 目標價估算依據（targetPriceBasis）與快取來源追蹤驗證
+  {
+    const blendLocal = AI.diagnoseFundamentalLocal({
+      stockCode: '2330',
+      stockName: '台積電',
+      industry: '半導體業',
+      isEtf: false,
+      closePrice: 1000,
+      revRows: [
+        { ym: '2026-09', revenue: 2800, yoyPct: 22, momPct: 4 },
+        { ym: '2026-10', revenue: 2950, yoyPct: 24, momPct: 5 },
+        { ym: '2026-11', revenue: 3100, yoyPct: 26, momPct: 5 },
+      ],
+      finRows: [
+        { period: '2026Q3', revenue: 8800, grossMargin: 57, operatingMargin: 46, netMargin: 40, eps: 13.5 },
+        { period: '2026Q2', revenue: 8200, grossMargin: 55, operatingMargin: 44, netMargin: 38, eps: 12.5 },
+        { period: '2026Q1', revenue: 7900, grossMargin: 54, operatingMargin: 43, netMargin: 37, eps: 12.0 },
+        { period: '2025Q4', revenue: 7800, grossMargin: 53, operatingMargin: 42, netMargin: 36, eps: 12.0 },
+      ],
+      diag: { close: 1000, pos52Pct: 72, bias20Pct: 2.1, bias60Pct: 4.5, ma20: 980, ma60: 950 },
+      instRows: [],
+    });
+    assert(blendLocal.outlookObj.suggestedTargetPrice > 1000, 'Blend local target should be > close');
+    assert(
+      typeof blendLocal.outlookObj.targetPriceBasis === 'string' &&
+        blendLocal.outlookObj.targetPriceBasis.includes('基準現價 $1000') &&
+        blendLocal.outlookObj.targetPriceBasis.includes('技術目標'),
+      'Stock local targetPriceBasis must include baseline price and formula details'
+    );
+
+    const noEpsLocal = AI.diagnoseFundamentalLocal({
+      stockCode: '9999',
+      stockName: '虧損測試股',
+      industry: '其他',
+      isEtf: false,
+      closePrice: 50,
+      revRows: [{ ym: '2026-11', revenue: 10, yoyPct: -10, momPct: -2 }],
+      finRows: [{ period: '2026Q3', revenue: 30, grossMargin: 10, operatingMargin: -5, netMargin: -6, eps: -0.5 }],
+      diag: { close: 50, pos52Pct: 20, bias20Pct: -3, bias60Pct: -6 },
+      instRows: [],
+    });
+    assert(
+      noEpsLocal.outlookObj.targetPriceBasis.includes('無正 EPS'),
+      'No-positive-EPS stock targetPriceBasis must explain why PE blend was skipped'
+    );
+
+    const etfLocal = AI.diagnoseFundamentalLocal({
+      stockCode: '0050',
+      stockName: '元大台灣50',
+      industry: 'ETF',
+      isEtf: true,
+      closePrice: 180,
+      revRows: [],
+      finRows: [],
+      diag: { close: 180, pos52Pct: 90, bias20Pct: 3, bias60Pct: 6 },
+      instRows: [],
+    });
+    assert(
+      etfLocal.outlookObj.targetPriceBasis.includes('基準乘數') && etfLocal.outlookObj.targetPriceBasis.includes('52 週位階'),
+      'ETF local targetPriceBasis must describe multiplier and 52-week adjustment'
+    );
+
+    // saveOutlookCacheEntry / preserveUserFields / setOutlookActiveProvider
+    const testCode = '9876';
+    lsStore.delete('tw_stock_analysis_notes_v1');
+    saveOutlookCacheEntry(
+      testCode,
+      { thesis: 't1', outlook: 'o1', catalysts: 'c1', risks: 'r1', suggestedTargetPrice: 1000, suggestedStopLoss: 850 },
+      { modelTag: '本機診斷引擎（免 Key）', updatedAt: '2026-12-29 09:00' },
+      'local'
+    );
+    // 模擬舊版 local 快取無 targetPriceBasis 時，以 preserveUserFields 更新仍應同步頂層
+    saveOutlookCacheEntry(
+      testCode,
+      { thesis: 't1', outlook: 'o1', catalysts: 'c1', risks: 'r1', suggestedTargetPrice: 1050, suggestedStopLoss: 860, targetPriceBasis: '新版算式 $1050' },
+      { modelTag: '本機診斷引擎（免 Key）', updatedAt: '2026-12-30 09:00' },
+      'local',
+      { preserveActiveProvider: true, preserveUserFields: true, silent: true }
+    );
+    const notesAfterLocal = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesAfterLocal[testCode].targetPrice, 1050);
+    assert.strictEqual(notesAfterLocal[testCode].targetPriceSource, 'local');
+    assert.strictEqual(notesAfterLocal[testCode].targetPriceBasis, '新版算式 $1050');
+
+    // AI 回覆未提供目標價時，保留既有來源與算式
+    saveOutlookCacheEntry(
+      testCode,
+      { thesis: 'ai_t', outlook: 'ai_o', catalysts: 'ai_c', risks: 'ai_r', suggestedTargetPrice: null },
+      { modelTag: 'GEMINI · gemini-2.5-pro', updatedAt: '2026-12-30 10:00' },
+      'gemini'
+    );
+    const notesKeepTp = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesKeepTp[testCode].targetPrice, 1050);
+    assert.strictEqual(notesKeepTp[testCode].targetPriceSource, 'local');
+    assert.strictEqual(notesKeepTp[testCode].targetPriceBasis, '新版算式 $1050');
+
+    // AI 回覆含目標價與依據時，切換供應商同步切換 targetPriceSource / targetPriceBasis
+    saveOutlookCacheEntry(
+      testCode,
+      { thesis: 'ai_t2', outlook: 'ai_o2', catalysts: 'ai_c2', risks: 'ai_r2', suggestedTargetPrice: 1200, targetPriceBasis: 'EPS 60 × 20x' },
+      { modelTag: 'GEMINI · gemini-2.5-pro', updatedAt: '2026-12-30 11:00' },
+      'gemini'
+    );
+    const notesAi = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesAi[testCode].targetPriceSource, 'gemini');
+    assert.strictEqual(notesAi[testCode].targetPriceBasis, 'EPS 60 × 20x');
+
+    assert.strictEqual(setOutlookActiveProvider(testCode, 'local'), true);
+    const notesSwitchedBack = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesSwitchedBack[testCode].targetPrice, 1050);
+    assert.strictEqual(notesSwitchedBack[testCode].targetPriceSource, 'local');
+    assert.strictEqual(notesSwitchedBack[testCode].targetPriceBasis, '新版算式 $1050');
+  }
+
   console.log('ALL ANALYSIS ENGINE ASSERTIONS PASSED (ESM): indicators, data/twse/news/bridge/market, AI config/models/providers/prompts/parser/renderer/local_diag + 4-layer funnel + Ollama + Chart alignment/KD 20-80/DIL/QA gating + Claude web + Auto local diag + History backfill/adj verified.');
 } finally {
   if (origFetch === undefined) delete globalThis.fetch;

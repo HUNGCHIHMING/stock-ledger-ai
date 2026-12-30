@@ -28,6 +28,7 @@
 | Yahoo Finance (`query1.finance.yahoo.com`) | 備援 OHLCV / 報價（歷史 K 線／美股指數／收盤價備援） | 非官方公開介面，可能隨時變動或限流，僅作個人研究備援 |
 | 鉅亨網 Cnyes (`ess.api.cnyes.com` / `ws.api.cnyes.com`) | 股價備援與財經新聞資訊 | 依鉅亨網使用條款，僅供個人即時查閱，禁止商業轉載 |
 | Google 新聞搜尋外連（不直接抓 RSS） | 個股／大盤新聞搜尋外連（點擊另開原站搜尋頁） | 僅提供外部搜尋連結，不直接抓取 RSS；新聞版權歸各媒體所有 |
+| 玩股網 WantGoo (`www.wantgoo.com`) / MoneyDJ 理財網 (`www.moneydj.com`)（純外部連結） | ETF 成分股查閱外連（於帳務頁點擊另開原站，以玩股網為主、MoneyDJ 為備援，供手動複製貼上設定集中度穿透） | 僅提供外部網頁連結，不發送背景請求亦不放寬 CSP；資料版權與正確性以原站及各投信官方公告為準 |
 | Google Gemini API (`generativelanguage.googleapis.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 Google Gemini API 條款；免費方案額度極低，容易達到速率上限 |
 | OpenAI API (`api.openai.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 OpenAI API 條款；依個人帳務計費 |
 | Anthropic API (`api.anthropic.com`) | 使用者自帶 API Key 之 AI 分析 | 需遵守 Anthropic API 條款；依個人帳務計費 |

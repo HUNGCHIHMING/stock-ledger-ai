@@ -1,5 +1,6 @@
 import { todayLocalISO, fetchStockNews } from '../data/index.js';
 import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
+import { resolveTargetPriceMeta } from '../shared/target_price_meta.js';
 import {
   getEffectiveConfig,
   saveConfig,
@@ -764,6 +765,40 @@ export function createStockTabs({
       tp > 0 && closePrice > 0
         ? `現價距目標價空間：<span class="${pnlClass((tp - closePrice) / closePrice)} font-bold">${(((tp - closePrice) / closePrice) * 100 >= 0 ? '+' : '')}${(((tp - closePrice) / closePrice) * 100).toFixed(2)}%</span>`
         : '尚未設定目標價';
+    const originBox = document.getElementById('noteTargetOriginBox');
+    if (originBox) {
+      const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
+      if (tpMeta.targetPrice || tpMeta.alternatives.length > 0) {
+        const activeHtml = tpMeta.targetPrice
+          ? `<div class="flex flex-wrap items-center gap-1.5">
+              <span class="tp-origin-badge ${tpMeta.badgeClass}">${tpMeta.icon} ${escapeHtml(tpMeta.label)}</span>
+              ${tpMeta.modelTag && tpMeta.modelTag !== tpMeta.label ? `<span class="text-[10px] text-slate-400">${escapeHtml(tpMeta.modelTag)}</span>` : ''}
+              ${tpMeta.updatedAt ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tpMeta.updatedAt)}</span>` : ''}
+            </div>
+            <div class="tp-origin-note-basis">${escapeHtml(tpMeta.basis)}</div>`
+          : `<div class="text-[10px] text-slate-400">目前未設定個人目標價（以下為既有快取參考價）：</div>`;
+        const altHtml =
+          tpMeta.alternatives.length > 1 || (tpMeta.alternatives.length === 1 && tpMeta.alternatives[0].provider !== tpMeta.sourceKey)
+            ? `<div class="tp-origin-note-alts">
+                <div class="tp-origin-note-alts-title">本機／AI 目標價對照（${tpMeta.hasBothLocalAndAi ? '本機與 AI 皆有紀錄' : `共 ${tpMeta.alternatives.length} 組`}）</div>
+                ${tpMeta.alternatives
+                  .map(
+                    (alt) => `<div class="tp-origin-note-alt-row">
+                      <span class="font-medium">${alt.icon} ${escapeHtml(alt.shortLabel)}</span>
+                      <span class="tabular-nums font-semibold">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="text-[10px] text-emerald-400">採用中</span>' : ''}</span>
+                    </div>
+                    <div class="tp-origin-note-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>`
+                  )
+                  .join('')}
+              </div>`
+            : '';
+        originBox.innerHTML = `${activeHtml}${altHtml}`;
+        originBox.classList.remove('hidden');
+      } else {
+        originBox.innerHTML = '';
+        originBox.classList.add('hidden');
+      }
+    }
     document.getElementById('noteStopMargin').innerHTML =
       sl > 0 && closePrice > 0
         ? `現價距停損緩衝：<span class="${pnlClass((closePrice - sl) / closePrice)} font-bold">${(((closePrice - sl) / closePrice) * 100).toFixed(2)}%</span>`
@@ -1726,18 +1761,59 @@ export function createStockTabs({
       const bs = state.bridge.stocksByCode[state.code];
       if (!bs || !bs.analysis) return;
       const notesAll = loadAllNotes();
-      notesAll[state.code] = { ...(notesAll[state.code] || {}), ...bs.analysis };
+      const hasLegacyTp = Number(bs.analysis.targetPrice) > 0;
+      notesAll[state.code] = {
+        ...(notesAll[state.code] || {}),
+        ...bs.analysis,
+        ...(hasLegacyTp
+          ? {
+              targetPriceSource: 'ledger_import',
+              targetPriceModelTag: '帳務舊筆記',
+              targetPriceBasis: '自帳務本舊欄位（stock.analysis）匯入至看盤頁研究筆記',
+              targetPriceUpdatedAt: bs.analysis.updatedAt || todayLocalISO(),
+            }
+          : {}),
+      };
       saveAllNotes(notesAll);
       renderAnalysisTab();
       showToast(`已從持股帳務系統匯入 ${state.code} 研究筆記！`, 'success');
     });
     document.getElementById('btnSaveNote').addEventListener('click', () => {
       const notesAll = loadAllNotes();
+      const curNote = notesAll[state.code] || {};
       const tp = document.getElementById('noteTargetPrice').value.trim();
       const sl = document.getElementById('noteStopPrice').value.trim();
+      const parsedTp = tp ? parseFloat(tp) : null;
+      const nextTp = Number.isFinite(parsedTp) && parsedTp > 0 ? parsedTp : null;
+      const prevTpRaw = Number(curNote.targetPrice);
+      const prevTp = Number.isFinite(prevTpRaw) && prevTpRaw > 0 ? prevTpRaw : null;
+      let tpOriginFields;
+      if (nextTp === null) {
+        tpOriginFields = {
+          targetPriceSource: '',
+          targetPriceModelTag: '',
+          targetPriceBasis: '',
+          targetPriceUpdatedAt: '',
+        };
+      } else if (prevTp === null || Math.abs(nextTp - prevTp) > 1e-6) {
+        tpOriginFields = {
+          targetPriceSource: 'manual',
+          targetPriceModelTag: '手動設定',
+          targetPriceBasis: '由使用者於看盤頁「個人目標價」欄位手動輸入並儲存',
+          targetPriceUpdatedAt: todayLocalISO(),
+        };
+      } else {
+        tpOriginFields = {
+          targetPriceSource: curNote.targetPriceSource || '',
+          targetPriceModelTag: curNote.targetPriceModelTag || '',
+          targetPriceBasis: curNote.targetPriceBasis || '',
+          targetPriceUpdatedAt: curNote.targetPriceUpdatedAt || curNote.updatedAt || '',
+        };
+      }
       notesAll[state.code] = {
-        ...(notesAll[state.code] || {}),
-        targetPrice: tp ? parseFloat(tp) : null,
+        ...curNote,
+        targetPrice: nextTp,
+        ...tpOriginFields,
         stopLossPrice: sl ? parseFloat(sl) : null,
         thesis: document.getElementById('noteThesis').value.trim(),
         outlook: document.getElementById('noteOutlook').value.trim(),

@@ -520,14 +520,25 @@ export function saveOutlookCacheEntry(code, outlookObj, meta = {}, explicitProv 
   const preserveUserFields = Boolean(opts && opts.preserveUserFields);
   const hasActive = Boolean(bucket.activeProvider && bucket.byProvider[bucket.activeProvider]);
   const prevEntry = bucket.byProvider[prov] || null;
+  const hasNewTarget =
+    o.suggestedTargetPrice !== undefined &&
+    o.suggestedTargetPrice !== null &&
+    o.suggestedTargetPrice !== '' &&
+    Number.isFinite(Number(o.suggestedTargetPrice));
+  const rawBasis = typeof o.targetPriceBasis === 'string' ? o.targetPriceBasis.trim() : '';
+  const modelTag = meta.modelTag || AI_PROVIDER_META[prov]?.label || prov;
+  const keepsPrevTopTarget = !preserveUserFields && cur.targetPrice !== null && cur.targetPrice !== undefined && cur.targetPrice !== '';
   const entry = {
     provider: prov,
-    modelTag: meta.modelTag || AI_PROVIDER_META[prov]?.label || prov,
+    modelTag,
     thesis: preserveUserFields ? (o.thesis || '') : (o.thesis || cur.thesis || ''),
     outlook: preserveUserFields ? (o.outlook || '') : (o.outlook || cur.outlook || ''),
     catalysts: preserveUserFields ? (o.catalysts || '') : (o.catalysts || cur.catalysts || ''),
     risks: preserveUserFields ? (o.risks || '') : (o.risks || cur.risks || ''),
     targetPrice: preserveUserFields ? (o.suggestedTargetPrice ?? null) : (o.suggestedTargetPrice ?? cur.targetPrice ?? null),
+    targetPriceSource: hasNewTarget ? prov : (keepsPrevTopTarget ? (cur.targetPriceSource || '') : ''),
+    targetPriceModelTag: hasNewTarget ? modelTag : (keepsPrevTopTarget ? (cur.targetPriceModelTag || '') : ''),
+    targetPriceBasis: hasNewTarget ? rawBasis : (keepsPrevTopTarget ? (cur.targetPriceBasis || '') : ''),
     stopLossPrice: preserveUserFields ? (o.suggestedStopLoss ?? null) : (o.suggestedStopLoss ?? cur.stopLossPrice ?? null),
     outlookSources: meta.sources || [],
     outlookSearchQueries: meta.searchQueries || [],
@@ -581,6 +592,10 @@ export function saveOutlookCacheEntry(code, outlookObj, meta = {}, explicitProv 
       catalysts: entry.catalysts,
       risks: entry.risks,
       targetPrice: entry.targetPrice,
+      targetPriceSource: entry.targetPriceSource,
+      targetPriceModelTag: entry.targetPriceModelTag,
+      targetPriceBasis: entry.targetPriceBasis,
+      targetPriceUpdatedAt: hasNewTarget ? entry.updatedAt : (cur.targetPriceUpdatedAt || entry.updatedAt),
       stopLossPrice: entry.stopLossPrice,
       outlookSources: entry.outlookSources,
       outlookSearchQueries: entry.outlookSearchQueries,
@@ -607,6 +622,10 @@ export function setOutlookActiveProvider(code, prov) {
     catalysts: entry.catalysts ?? '',
     risks: entry.risks ?? '',
     targetPrice: entry.targetPrice ?? null,
+    targetPriceSource: entry.targetPriceSource || (Number(entry.targetPrice) > 0 ? prov : ''),
+    targetPriceModelTag: entry.targetPriceModelTag || entry.modelTag || '',
+    targetPriceBasis: entry.targetPriceBasis || '',
+    targetPriceUpdatedAt: entry.updatedAt || '',
     stopLossPrice: entry.stopLossPrice ?? null,
     outlookSources: entry.outlookSources || [],
     outlookSearchQueries: entry.outlookSearchQueries || [],

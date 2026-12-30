@@ -2081,6 +2081,275 @@
     return applyMarketMemOverlay(bundle, today);
   }
 
+  // src/shared/target_price_meta.js
+  var TARGET_PRICE_SOURCE_META = Object.freeze({
+    local: {
+      icon: "⚡",
+      shortLabel: "本機",
+      label: "本機診斷引擎（免 Key）",
+      badgeClass: "tp-src-local",
+      isLocal: true,
+      isAi: false
+    },
+    gemini: {
+      icon: "🤖",
+      shortLabel: "Gemini",
+      label: "Gemini AI",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    claude: {
+      icon: "🤖",
+      shortLabel: "Claude",
+      label: "Claude AI",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    openai: {
+      icon: "🤖",
+      shortLabel: "OpenAI",
+      label: "OpenAI AI",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    ollama: {
+      icon: "🦙",
+      shortLabel: "Ollama",
+      label: "本機 Ollama AI",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    gemini_web: {
+      icon: "💬",
+      shortLabel: "Gemini 網頁",
+      label: "Gemini 網頁版匯入",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    chatgpt_web: {
+      icon: "💬",
+      shortLabel: "ChatGPT 網頁",
+      label: "ChatGPT 網頁版匯入",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    claude_web: {
+      icon: "💬",
+      shortLabel: "Claude 網頁",
+      label: "Claude 網頁版匯入",
+      badgeClass: "tp-src-ai",
+      isLocal: false,
+      isAi: true
+    },
+    manual: {
+      icon: "✏️",
+      shortLabel: "手動",
+      label: "手動設定（看盤頁筆記）",
+      badgeClass: "tp-src-manual",
+      isLocal: false,
+      isAi: false
+    },
+    ledger_import: {
+      icon: "↳",
+      shortLabel: "匯入舊筆記",
+      label: "自帳務舊筆記匯入",
+      badgeClass: "tp-src-legacy",
+      isLocal: false,
+      isAi: false
+    },
+    legacy_ledger: {
+      icon: "📁",
+      shortLabel: "舊資料",
+      label: "帳務本舊欄位（stock.analysis）",
+      badgeClass: "tp-src-legacy",
+      isLocal: false,
+      isAi: false
+    }
+  });
+  var PROVIDER_DISPLAY_ORDER = Object.freeze([
+    "gemini",
+    "claude",
+    "openai",
+    "ollama",
+    "gemini_web",
+    "chatgpt_web",
+    "claude_web",
+    "local"
+  ]);
+  var NON_PROVIDER_KEYS = /* @__PURE__ */ new Set(["manual", "ledger_import", "legacy_ledger"]);
+  function normalizeSourceKey(key) {
+    const k = String(key || "").trim();
+    if (!k) return "";
+    return k === "web" ? "gemini_web" : k;
+  }
+  function isAiSourceKey(key) {
+    const k = normalizeSourceKey(key);
+    return Boolean(TARGET_PRICE_SOURCE_META[k]?.isAi);
+  }
+  function toPosPrice(v) {
+    if (v === null || v === void 0 || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  function getMetaOrFallback(sourceKey) {
+    const k = normalizeSourceKey(sourceKey);
+    if (TARGET_PRICE_SOURCE_META[k]) return TARGET_PRICE_SOURCE_META[k];
+    if (k) {
+      return {
+        icon: "🤖",
+        shortLabel: k,
+        label: k,
+        badgeClass: "tp-src-ai",
+        isLocal: false,
+        isAi: true
+      };
+    }
+    return TARGET_PRICE_SOURCE_META.manual;
+  }
+  function resolveStockAnalysis(stock, notesByCode) {
+    const code = String(stock?.code || "").trim();
+    if (code && notesByCode && typeof notesByCode === "object" && !Array.isArray(notesByCode) && Object.prototype.hasOwnProperty.call(notesByCode, code) && notesByCode[code] && typeof notesByCode[code] === "object" && !Array.isArray(notesByCode[code])) {
+      return { analysis: notesByCode[code], fromNotes: true };
+    }
+    const fallback = stock && stock.analysis && typeof stock.analysis === "object" && !Array.isArray(stock.analysis) ? stock.analysis : {};
+    return { analysis: fallback, fromNotes: false };
+  }
+  function getDefaultTargetPriceBasis(sourceKey, modelTag = "") {
+    const k = normalizeSourceKey(sourceKey);
+    const meta = getMetaOrFallback(k);
+    if (k === "local") {
+      return "由「基本面與展望」本機診斷引擎（免 Key）推算：一般個股依基本面評級技術乘數（1.07x～1.24x）與合理本益比估值（TTM／年化 EPS × 10～28x）採 55%／45% 混算（區間限制 +4%～+45%）；ETF 依分類基準乘數與 52 週位階加減碼調整，最後按台股升降檔位取整。（重載看盤頁可顯示本次實際參數算式）";
+    }
+    if (isAiSourceKey(k)) {
+      return `由 ${modelTag || meta.label} 於「基本面與展望」分頁依近半年月營收、近四季財報、52 週位階與 20MA 乖離綜合評估（此筆舊快取尚未記錄拆解算式，重跑「基本面與展望」AI 可自動補上估算依據）。`;
+    }
+    if (k === "manual") {
+      return "由使用者於看盤頁「基本面與展望 → 個人目標價」手動輸入並儲存。";
+    }
+    if (k === "ledger_import") {
+      return "自帳務本舊欄位（stock.analysis）匯入至看盤頁研究筆記。";
+    }
+    return "讀取自帳務本舊欄位（stock.analysis），看盤頁尚未建立此股研究筆記；前往「看盤 → 基本面與展望」儲存或清空目標價後將自動改以看盤頁為準。";
+  }
+  function resolveTargetPriceMeta(stock, notesByCode) {
+    const { analysis, fromNotes } = resolveStockAnalysis(stock, notesByCode);
+    const targetPrice = toPosPrice(analysis.targetPrice);
+    const rawByProv = analysis.outlookByProvider && typeof analysis.outlookByProvider === "object" && !Array.isArray(analysis.outlookByProvider) ? analysis.outlookByProvider : {};
+    const byProv = {};
+    for (const [rawKey, val] of Object.entries(rawByProv)) {
+      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+      const nk = normalizeSourceKey(rawKey);
+      if (!nk) continue;
+      if (!byProv[nk]) byProv[nk] = val;
+    }
+    const orderedKeys = [
+      ...PROVIDER_DISPLAY_ORDER.filter((k) => Boolean(byProv[k])),
+      ...Object.keys(byProv).filter((k) => !PROVIDER_DISPLAY_ORDER.includes(k))
+    ];
+    const alternatives = [];
+    for (const provKey of orderedKeys) {
+      const rec = byProv[provKey];
+      const tp = toPosPrice(rec.targetPrice);
+      if (tp === null) continue;
+      const pMeta = getMetaOrFallback(provKey);
+      const recModelTag = String(rec.targetPriceModelTag || rec.modelTag || pMeta.label || "").trim();
+      const recBasis = String(rec.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(provKey, recModelTag);
+      alternatives.push({
+        provider: provKey,
+        icon: pMeta.icon,
+        shortLabel: pMeta.shortLabel,
+        label: pMeta.label,
+        badgeClass: pMeta.badgeClass,
+        modelTag: recModelTag,
+        targetPrice: tp,
+        targetPriceBasis: recBasis,
+        updatedAt: String(rec.updatedAt || "").trim(),
+        isLocal: Boolean(pMeta.isLocal),
+        isAi: Boolean(pMeta.isAi),
+        isActive: false
+      });
+    }
+    const hasLocalRef = alternatives.some((a) => a.isLocal);
+    const hasAiRef = alternatives.some((a) => a.isAi);
+    const hasBothLocalAndAi = hasLocalRef && hasAiRef;
+    if (targetPrice === null) {
+      return {
+        targetPrice: null,
+        fromNotes,
+        sourceKey: "",
+        icon: "",
+        shortLabel: "",
+        label: "",
+        badgeClass: "",
+        modelTag: "",
+        basis: "",
+        updatedAt: String(analysis.updatedAt || "").trim(),
+        isLocal: false,
+        isAi: false,
+        hasLocalRef,
+        hasAiRef,
+        hasBothLocalAndAi,
+        alternatives
+      };
+    }
+    let sourceKey = "";
+    if (!fromNotes) {
+      sourceKey = "legacy_ledger";
+    } else {
+      const explicit = normalizeSourceKey(analysis.targetPriceSource);
+      if (explicit) {
+        sourceKey = explicit;
+      } else {
+        const activeProv = normalizeSourceKey(analysis.outlookActiveProvider);
+        const activeTp = activeProv && byProv[activeProv] ? toPosPrice(byProv[activeProv].targetPrice) : null;
+        if (activeTp !== null && Math.abs(activeTp - targetPrice) < 1e-6) {
+          sourceKey = activeProv;
+        } else {
+          const matchedAlt = alternatives.find((a) => Math.abs(a.targetPrice - targetPrice) < 1e-6);
+          sourceKey = matchedAlt ? matchedAlt.provider : "manual";
+        }
+      }
+    }
+    const meta = getMetaOrFallback(sourceKey);
+    const matchedEntry = !NON_PROVIDER_KEYS.has(sourceKey) ? byProv[sourceKey] || null : null;
+    const modelTag = String(
+      analysis.targetPriceModelTag || matchedEntry?.targetPriceModelTag || matchedEntry?.modelTag || meta.label || ""
+    ).trim();
+    const basis = String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(sourceKey, modelTag);
+    const updatedAt = String(
+      analysis.targetPriceUpdatedAt || matchedEntry?.updatedAt || analysis.updatedAt || ""
+    ).trim();
+    for (const alt of alternatives) {
+      if (alt.provider === sourceKey && Math.abs(alt.targetPrice - targetPrice) < 1e-6) {
+        alt.isActive = true;
+      }
+    }
+    return {
+      targetPrice,
+      fromNotes,
+      sourceKey,
+      icon: meta.icon,
+      shortLabel: meta.shortLabel,
+      label: meta.label,
+      badgeClass: meta.badgeClass,
+      modelTag,
+      basis,
+      updatedAt,
+      isLocal: Boolean(meta.isLocal),
+      isAi: Boolean(meta.isAi),
+      hasLocalRef,
+      hasAiRef,
+      hasBothLocalAndAi,
+      alternatives
+    };
+  }
+
   // src/portfolio/engine.js
   var TX_TYPE_ORDER = {
     買進: 0,
@@ -4050,6 +4319,7 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多與配息／權重調整催化劑",
   "risks": "潛在風險（成分股集中、折溢價、利率或匯率影響）",
   "suggestedTargetPrice": 數字或null,
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
   "suggestedStopLoss": 數字或null
 }
 
@@ -4069,6 +4339,7 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多催化劑",
   "risks": "潛在風險與下修警訊",
   "suggestedTargetPrice": 數字或null,
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
   "suggestedStopLoss": 數字或null
 }
 
@@ -7358,10 +7629,12 @@ ${bullet}`;
     const instTxt = instTotal !== null ? `近 5 日三大法人合計 ${instTotal >= 0 ? "+" : ""}${instTotal.toLocaleString("zh-TW")} 張${streakNote}` : "暫無三大法人近 5 日明細";
     if (etfMode) {
       const sub = detectEtfSubtype(stockCode, stockName, industry);
+      const subLabel = sub === "bond" ? "債券型 ETF" : sub === "dividend" ? "高股息 ETF" : sub === "leveraged" ? "槓桿／反向 ETF" : "市值／主題型 ETF";
       const upMult = sub === "bond" ? 1.07 : sub === "leveraged" ? 1.18 : sub === "dividend" ? 1.1 : 1.14;
       const stopFloor = sub === "bond" ? 0.94 : sub === "leveraged" ? 0.85 : 0.9;
       const posAdj = diag?.pos52Pct !== void 0 && diag?.pos52Pct >= 85 ? -0.025 : diag?.pos52Pct <= 25 ? 0.03 : 0;
       const sugTarget2 = close > 0 ? roundTwPrice(close * (upMult + posAdj), tickOpts) : null;
+      const targetPriceBasis2 = sugTarget2 !== null ? `基準現價 $${close}｜${subLabel} 基準乘數 ${upMult.toFixed(2)}x${posAdj !== 0 ? `，52 週位階 ${posStr} 調整 ${posAdj > 0 ? "+" : ""}${(posAdj * 100).toFixed(1)}%（合計 ${(upMult + posAdj).toFixed(3)}x）` : `（52 週位階 ${posStr}，無位階加減碼）`}，按台股檔位取整 → $${sugTarget2}` : "";
       const maAnchor = diag?.ma60 && diag.ma60 < close ? diag.ma60 * 0.97 : diag?.ma20 && diag.ma20 < close ? diag.ma20 * 0.96 : close * stopFloor;
       const sugStop2 = close > 0 ? roundTwPrice(Math.min(close * (stopFloor + 0.03), Math.max(close * 0.82, maAnchor)), tickOpts) : null;
       const subThesis = sub === "bond" ? "屬債券型 ETF，核心邏輯在於利率下行資本利得與穩定票息收益，留意美債殖利率與新台幣匯率波動。" : sub === "dividend" ? "屬高股息型 ETF，核心價值在於現金流殖利率與填息續航力，留意成分股除息前後換股成本。" : sub === "leveraged" ? "屬槓桿／反向型交易工具 ETF，具複利耗損特性，僅適合短線波段操作、不宜長期抱單。" : "適合作為追蹤一籃子指數／主題之波段或定期配置標的。";
@@ -7378,7 +7651,8 @@ ${bullet}`;
 2. 市價與淨值（NAV）大幅溢價時追高風險。
 3. 技術面若帶量跌破季線防守位須控管部位水位。`,
           suggestedTargetPrice: sugTarget2,
-          suggestedStopLoss: sugStop2
+          suggestedStopLoss: sugStop2,
+          targetPriceBasis: targetPriceBasis2
         },
         modelTag: "本機資料彙整（免 Key）",
         updatedAt: todayLocalISO(),
@@ -7396,17 +7670,26 @@ ${bullet}`;
     const qLine = fp.q0 ? `最新單季 (${fp.q0.period}) 營收 ${fp.q0.revenue} 億、毛利率 ${fp.q0.grossMargin ?? "--"}%、營益率 ${fp.q0.operatingMargin ?? "--"}%、淨利率 ${fp.q0.netMargin ?? "--"}%、EPS ${fp.q0.eps ?? "--"} 元（本益比 ${peStr}）` : "尚無季度財報資料";
     let sugTarget = null;
     let sugStop = null;
+    let targetPriceBasis = "";
     if (close > 0) {
       const tierMult = fp.tier === "high_growth" ? 1.24 : fp.tier === "steady" ? 1.16 : fp.tier === "headwind" ? 1.07 : 1.11;
       const technicalTarget = close * tierMult;
       const valTarget = fp.ttmEps !== null && fp.ttmEps > 0 ? fp.ttmEps * fp.fairPeMid : null;
-      const blendTarget = valTarget && valTarget > close * 1.03 && valTarget < close * 1.55 ? technicalTarget * 0.55 + valTarget * 0.45 : technicalTarget;
+      const usedBlend = Boolean(valTarget && valTarget > close * 1.03 && valTarget < close * 1.55);
+      const blendTarget = usedBlend ? technicalTarget * 0.55 + valTarget * 0.45 : technicalTarget;
       sugTarget = roundTwPrice(Math.max(close * 1.04, Math.min(close * 1.45, blendTarget)), tickOpts);
       const stopBasePct = fp.tier === "headwind" ? 0.94 : fp.tier === "high_growth" ? 0.9 : 0.92;
       const maAnchor = diag?.ma60 && diag.ma60 < close ? diag.ma60 * 0.97 : diag?.ma20 && diag.ma20 < close ? diag.ma20 * 0.96 : close * (stopBasePct - 0.02);
       sugStop = roundTwPrice(Math.min(close * stopBasePct, Math.max(close * 0.82, maAnchor)), tickOpts);
       if (sugStop >= close) sugStop = stepTwTick(close, -1, tickOpts);
       if (sugTarget <= close) sugTarget = stepTwTick(close, 1, tickOpts);
+      const epsLbl = fp.epsIsAnnualized ? "年化" : "TTM";
+      if (usedBlend) {
+        targetPriceBasis = `基準現價 $${close}｜基本面 ${fp.grade}（${fp.gradeLabel}）技術目標 ${tierMult.toFixed(2)}x（$${technicalTarget.toFixed(1)}）× 55% ＋ 估值目標（${epsLbl} EPS ${fp.ttmEps.toFixed(2)} × 合理 PE ${fp.fairPeMid.toFixed(1)}x ＝ $${valTarget.toFixed(1)}）× 45% ＝ $${blendTarget.toFixed(1)}，限制區間 +4%～+45% 並按台股檔位取整 → $${sugTarget}`;
+      } else {
+        const noBlendReason = fp.ttmEps === null || fp.ttmEps <= 0 ? "無正 EPS，未採估值混算" : `估值目標 $${valTarget.toFixed(1)}（${epsLbl} EPS ${fp.ttmEps.toFixed(2)} × 合理 PE ${fp.fairPeMid.toFixed(1)}x）超出 +3%～+55% 混合門檻，未採估值混算`;
+        targetPriceBasis = `基準現價 $${close}｜基本面 ${fp.grade}（${fp.gradeLabel}）技術目標 ${tierMult.toFixed(2)}x（$${technicalTarget.toFixed(1)}；${noBlendReason}），限制區間 +4%～+45% 並按台股檔位取整 → $${sugTarget}`;
+      }
     }
     const tierOutlook = fp.tier === "high_growth" ? `基本面評級 **${fp.grade}（${fp.gradeLabel}）**，營收與獲利動能強勁，若後續季報維持三率擴張，具估值上修與波段續攻潛力。` : fp.tier === "steady" ? `基本面評級 **${fp.grade}（${fp.gradeLabel}）**，體質穩健，宜關注月營收年增能否維持高檔與法人籌碼續航力。` : fp.tier === "headwind" ? `基本面評級 **${fp.grade}（${fp.gradeLabel}）**，營收或獲利面臨逆風，建議保守看待並等待營收 YoY 與毛利率止穩轉折。` : `基本面評級 **${fp.grade}（${fp.gradeLabel}）**，處整理／觀察階段，追蹤下季訂單能見度與成本結構變化。`;
     const riskList = [
@@ -7428,7 +7711,8 @@ ${bullet}`;
         catalysts: catalysts.join("\n"),
         risks: riskList.join("\n"),
         suggestedTargetPrice: sugTarget,
-        suggestedStopLoss: sugStop
+        suggestedStopLoss: sugStop,
+        targetPriceBasis
       },
       modelTag: "本機資料彙整（免 Key）",
       updatedAt: todayLocalISO(),
@@ -8955,14 +9239,21 @@ ${bullet}`;
     const preserveUserFields = Boolean(opts && opts.preserveUserFields);
     const hasActive = Boolean(bucket.activeProvider && bucket.byProvider[bucket.activeProvider]);
     const prevEntry = bucket.byProvider[prov] || null;
+    const hasNewTarget = o.suggestedTargetPrice !== void 0 && o.suggestedTargetPrice !== null && o.suggestedTargetPrice !== "" && Number.isFinite(Number(o.suggestedTargetPrice));
+    const rawBasis = typeof o.targetPriceBasis === "string" ? o.targetPriceBasis.trim() : "";
+    const modelTag = meta.modelTag || AI_PROVIDER_META[prov]?.label || prov;
+    const keepsPrevTopTarget = !preserveUserFields && cur.targetPrice !== null && cur.targetPrice !== void 0 && cur.targetPrice !== "";
     const entry = {
       provider: prov,
-      modelTag: meta.modelTag || AI_PROVIDER_META[prov]?.label || prov,
+      modelTag,
       thesis: preserveUserFields ? o.thesis || "" : o.thesis || cur.thesis || "",
       outlook: preserveUserFields ? o.outlook || "" : o.outlook || cur.outlook || "",
       catalysts: preserveUserFields ? o.catalysts || "" : o.catalysts || cur.catalysts || "",
       risks: preserveUserFields ? o.risks || "" : o.risks || cur.risks || "",
       targetPrice: preserveUserFields ? o.suggestedTargetPrice ?? null : o.suggestedTargetPrice ?? cur.targetPrice ?? null,
+      targetPriceSource: hasNewTarget ? prov : keepsPrevTopTarget ? cur.targetPriceSource || "" : "",
+      targetPriceModelTag: hasNewTarget ? modelTag : keepsPrevTopTarget ? cur.targetPriceModelTag || "" : "",
+      targetPriceBasis: hasNewTarget ? rawBasis : keepsPrevTopTarget ? cur.targetPriceBasis || "" : "",
       stopLossPrice: preserveUserFields ? o.suggestedStopLoss ?? null : o.suggestedStopLoss ?? cur.stopLossPrice ?? null,
       outlookSources: meta.sources || [],
       outlookSearchQueries: meta.searchQueries || [],
@@ -9001,6 +9292,10 @@ ${bullet}`;
         catalysts: entry.catalysts,
         risks: entry.risks,
         targetPrice: entry.targetPrice,
+        targetPriceSource: entry.targetPriceSource,
+        targetPriceModelTag: entry.targetPriceModelTag,
+        targetPriceBasis: entry.targetPriceBasis,
+        targetPriceUpdatedAt: hasNewTarget ? entry.updatedAt : cur.targetPriceUpdatedAt || entry.updatedAt,
         stopLossPrice: entry.stopLossPrice,
         outlookSources: entry.outlookSources,
         outlookSearchQueries: entry.outlookSearchQueries,
@@ -9026,6 +9321,10 @@ ${bullet}`;
       catalysts: entry.catalysts ?? "",
       risks: entry.risks ?? "",
       targetPrice: entry.targetPrice ?? null,
+      targetPriceSource: entry.targetPriceSource || (Number(entry.targetPrice) > 0 ? prov : ""),
+      targetPriceModelTag: entry.targetPriceModelTag || entry.modelTag || "",
+      targetPriceBasis: entry.targetPriceBasis || "",
+      targetPriceUpdatedAt: entry.updatedAt || "",
       stopLossPrice: entry.stopLossPrice ?? null,
       outlookSources: entry.outlookSources || [],
       outlookSearchQueries: entry.outlookSearchQueries || [],
@@ -10976,6 +11275,33 @@ ${bullet}`;
       const tp = Number(note.targetPrice);
       const sl = Number(note.stopLossPrice);
       document.getElementById("noteTargetMargin").innerHTML = tp > 0 && closePrice > 0 ? `現價距目標價空間：<span class="${pnlClass((tp - closePrice) / closePrice)} font-bold">${(tp - closePrice) / closePrice * 100 >= 0 ? "+" : ""}${((tp - closePrice) / closePrice * 100).toFixed(2)}%</span>` : "尚未設定目標價";
+      const originBox = document.getElementById("noteTargetOriginBox");
+      if (originBox) {
+        const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
+        if (tpMeta.targetPrice || tpMeta.alternatives.length > 0) {
+          const activeHtml = tpMeta.targetPrice ? `<div class="flex flex-wrap items-center gap-1.5">
+              <span class="tp-origin-badge ${tpMeta.badgeClass}">${tpMeta.icon} ${escapeHtml(tpMeta.label)}</span>
+              ${tpMeta.modelTag && tpMeta.modelTag !== tpMeta.label ? `<span class="text-[10px] text-slate-400">${escapeHtml(tpMeta.modelTag)}</span>` : ""}
+              ${tpMeta.updatedAt ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tpMeta.updatedAt)}</span>` : ""}
+            </div>
+            <div class="tp-origin-note-basis">${escapeHtml(tpMeta.basis)}</div>` : `<div class="text-[10px] text-slate-400">目前未設定個人目標價（以下為既有快取參考價）：</div>`;
+          const altHtml = tpMeta.alternatives.length > 1 || tpMeta.alternatives.length === 1 && tpMeta.alternatives[0].provider !== tpMeta.sourceKey ? `<div class="tp-origin-note-alts">
+                <div class="tp-origin-note-alts-title">本機／AI 目標價對照（${tpMeta.hasBothLocalAndAi ? "本機與 AI 皆有紀錄" : `共 ${tpMeta.alternatives.length} 組`}）</div>
+                ${tpMeta.alternatives.map(
+            (alt) => `<div class="tp-origin-note-alt-row">
+                      <span class="font-medium">${alt.icon} ${escapeHtml(alt.shortLabel)}</span>
+                      <span class="tabular-nums font-semibold">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="text-[10px] text-emerald-400">採用中</span>' : ""}</span>
+                    </div>
+                    <div class="tp-origin-note-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>`
+          ).join("")}
+              </div>` : "";
+          originBox.innerHTML = `${activeHtml}${altHtml}`;
+          originBox.classList.remove("hidden");
+        } else {
+          originBox.innerHTML = "";
+          originBox.classList.add("hidden");
+        }
+      }
       document.getElementById("noteStopMargin").innerHTML = sl > 0 && closePrice > 0 ? `現價距停損緩衝：<span class="${pnlClass((closePrice - sl) / closePrice)} font-bold">${((closePrice - sl) / closePrice * 100).toFixed(2)}%</span>` : "尚未設定停損價";
       const outlookBucket = getOutlookCacheBucket(note);
       const curProv = getEffectiveConfig().provider || "gemini";
@@ -11871,18 +12197,57 @@ ${bullet}`;
         const bs = state2.bridge.stocksByCode[state2.code];
         if (!bs || !bs.analysis) return;
         const notesAll = loadAllNotes();
-        notesAll[state2.code] = { ...notesAll[state2.code] || {}, ...bs.analysis };
+        const hasLegacyTp = Number(bs.analysis.targetPrice) > 0;
+        notesAll[state2.code] = {
+          ...notesAll[state2.code] || {},
+          ...bs.analysis,
+          ...hasLegacyTp ? {
+            targetPriceSource: "ledger_import",
+            targetPriceModelTag: "帳務舊筆記",
+            targetPriceBasis: "自帳務本舊欄位（stock.analysis）匯入至看盤頁研究筆記",
+            targetPriceUpdatedAt: bs.analysis.updatedAt || todayLocalISO()
+          } : {}
+        };
         saveAllNotes(notesAll);
         renderAnalysisTab();
         showToast(`已從持股帳務系統匯入 ${state2.code} 研究筆記！`, "success");
       });
       document.getElementById("btnSaveNote").addEventListener("click", () => {
         const notesAll = loadAllNotes();
+        const curNote = notesAll[state2.code] || {};
         const tp = document.getElementById("noteTargetPrice").value.trim();
         const sl = document.getElementById("noteStopPrice").value.trim();
+        const parsedTp = tp ? parseFloat(tp) : null;
+        const nextTp = Number.isFinite(parsedTp) && parsedTp > 0 ? parsedTp : null;
+        const prevTpRaw = Number(curNote.targetPrice);
+        const prevTp = Number.isFinite(prevTpRaw) && prevTpRaw > 0 ? prevTpRaw : null;
+        let tpOriginFields;
+        if (nextTp === null) {
+          tpOriginFields = {
+            targetPriceSource: "",
+            targetPriceModelTag: "",
+            targetPriceBasis: "",
+            targetPriceUpdatedAt: ""
+          };
+        } else if (prevTp === null || Math.abs(nextTp - prevTp) > 1e-6) {
+          tpOriginFields = {
+            targetPriceSource: "manual",
+            targetPriceModelTag: "手動設定",
+            targetPriceBasis: "由使用者於看盤頁「個人目標價」欄位手動輸入並儲存",
+            targetPriceUpdatedAt: todayLocalISO()
+          };
+        } else {
+          tpOriginFields = {
+            targetPriceSource: curNote.targetPriceSource || "",
+            targetPriceModelTag: curNote.targetPriceModelTag || "",
+            targetPriceBasis: curNote.targetPriceBasis || "",
+            targetPriceUpdatedAt: curNote.targetPriceUpdatedAt || curNote.updatedAt || ""
+          };
+        }
         notesAll[state2.code] = {
-          ...notesAll[state2.code] || {},
-          targetPrice: tp ? parseFloat(tp) : null,
+          ...curNote,
+          targetPrice: nextTp,
+          ...tpOriginFields,
           stopLossPrice: sl ? parseFloat(sl) : null,
           thesis: document.getElementById("noteThesis").value.trim(),
           outlook: document.getElementById("noteOutlook").value.trim(),

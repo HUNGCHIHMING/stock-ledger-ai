@@ -204,6 +204,7 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多與配息／權重調整催化劑",
   "risks": "潛在風險（成分股集中、折溢價、利率或匯率影響）",
   "suggestedTargetPrice": 數字或null,
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
   "suggestedStopLoss": 數字或null
 }
 
@@ -224,6 +225,7 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多催化劑",
   "risks": "潛在風險與下修警訊",
   "suggestedTargetPrice": 數字或null,
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
   "suggestedStopLoss": 數字或null
 }
 

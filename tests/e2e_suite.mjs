@@ -524,7 +524,7 @@ try {
     assert(entryCheck.href.includes('index.html'), 'First open must stay on index.html without auto-redirect');
     assert.strictEqual(entryCheck.title, '台股資產日誌 · AI 分析', 'index.html title must be updated');
     assert.strictEqual(entryCheck.hasLogoSvg, true, 'index.html must show inline brand SVG logo');
-    assert(entryCheck.footerVer.includes('v1.1.0') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
+    assert(entryCheck.footerVer.includes('v1.1.1') && /\d{4}-\d{2}-\d{2}/.test(entryCheck.footerVer), 'index.html footer must show version and last build date');
     assert.strictEqual(entryCheck.footerLinkHref, 'guide.html#guideInfoFooter', 'index.html footer link must jump straight to #guideInfoFooter');
     assert.strictEqual(entryCheck.hasGridHint, false, 'index.html must not render removed #entryGridHint');
     assert.strictEqual(entryCheck.panelGuideLinks, 0, 'index.html vault panel must not render redundant guide link');
@@ -570,7 +570,7 @@ try {
     assert.strictEqual(guideCheck.backText, '← 首頁', 'guide.html back button must say ← 首頁');
     assert.strictEqual(guideCheck.hasCompleteBtn, false, 'guide.html must not render removed bottom CTA button');
     assert.strictEqual(guideCheck.hasTopBadges, false, 'guide.html must not render removed top badge row');
-    assert.strictEqual(guideCheck.footerVersion, 'v1.1.0', 'guide.html footer must show version v1.1.0');
+    assert.strictEqual(guideCheck.footerVersion, 'v1.1.1', 'guide.html footer must show version v1.1.1');
     assert(/\d{4}-\d{2}-\d{2}/.test(guideCheck.footerBuild || ''), 'guide.html footer must show build date');
     assert(!guideCheck.footerText.includes('THIRD_PARTY_LICENSES.md'), 'guide.html must not show THIRD_PARTY_LICENSES.md hint');
     assert(guideCheck.licenseGridText.includes('Apache License 2.0'), 'guide.html license card must show Apache License 2.0');
@@ -580,7 +580,7 @@ try {
     assert(guideCheck.svgCount >= 4, 'guide.html must render inline SVG icons for steps');
     assert.strictEqual(guideCheck.pluginStepCount, 0, 'Public pure mode guide.html must have 0 plugin steps');
     assert.strictEqual(guideCheck.vendorRows, 5, 'guide.html must list 5 third-party libraries');
-    assert.strictEqual(guideCheck.sourceRows, 11, 'guide.html must list 11 public data sources');
+    assert.strictEqual(guideCheck.sourceRows, 12, 'guide.html must list 12 public data sources');
     const vendorTableTxt = await cdp.evalJS(`document.getElementById('guideVendorTableBody')?.innerText || ''`);
     for (const ver of ['3.4.16', '4.4.7', '4.2.1', '0.20.3', '0.25.0']) {
       assert(vendorTableTxt.includes(ver), `guide.html vendor table must reflect version ${ver}`);
@@ -1517,13 +1517,29 @@ try {
       document.getElementById('etfWeightsCodeInput').value = '00878';
       document.getElementById('btnEtfWeightsLoadCode').click();
       const djHref00878 = document.getElementById('linkEtfMoneyDj')?.href || '';
+      const wgHref00878 = document.getElementById('linkEtfWantGoo')?.href || '';
+      document.getElementById('etfWeightsCodeInput').value = '00999A';
+      document.getElementById('btnEtfWeightsLoadCode').click();
+      const wgHref00999a = document.getElementById('linkEtfWantGoo')?.href || '';
       const hasTwseLink = Boolean(document.getElementById('linkEtfTwse'));
       const hasRestoreBtn = Boolean(document.getElementById('btnEtfWeightsRestore'));
       const hasClipBtn = Boolean(document.getElementById('btnEtfWeightsPasteClip'));
       document.getElementById('etfWeightsCodeInput').value = '0050';
       document.getElementById('btnEtfWeightsLoadCode').click();
       const djHref0050 = document.getElementById('linkEtfMoneyDj')?.href || '';
+      const wgHref0050 = document.getElementById('linkEtfWantGoo')?.href || '';
       const emptyRowsTxt = document.getElementById('etfWeightsTableBody')?.innerText || '';
+      document.getElementById('etfWeightsPasteInput').value = '台積電 2330\\t1085\\t+15\\t+1.40%\\t12,345,000\\t+100,000\\t281,340.50\\t18.24%';
+      document.getElementById('btnEtfWeightsParse').click();
+      const wgRowCode = document.querySelector('[data-etf-row-code="0"]')?.value || '';
+      const wgRowName = document.querySelector('[data-etf-row-name="0"]')?.value || '';
+      const wgRowWeight = document.querySelector('[data-etf-row-weight="0"]')?.value || '';
+      document.getElementById('etfWeightsPasteInput').value = '台積電\\n2330\\n2175\\t35\\t1.64%\\t687,754,156\\t+139,843\\t564,028.94\\t59.71%';
+      document.getElementById('btnEtfWeightsParse').click();
+      const wg3RowCode = document.querySelector('[data-etf-row-code="0"]')?.value || '';
+      const wg3RowName = document.querySelector('[data-etf-row-name="0"]')?.value || '';
+      const wg3RowWeight = document.querySelector('[data-etf-row-weight="0"]')?.value || '';
+      const wg3Msg = document.getElementById('etfWeightsParseMsg')?.innerText || '';
       const manyLines = Array.from({ length: 15 }, (_, i) => String(1100 + i) + ' 測股' + i + ' 2.0%').join('\\n');
       document.getElementById('etfWeightsPasteInput').value = manyLines;
       document.getElementById('btnEtfWeightsParse').click();
@@ -1554,6 +1570,16 @@ try {
         etfBtnVisible,
         djHref00878,
         djHref0050,
+        wgHref00878,
+        wgHref00999a,
+        wgHref0050,
+        wgRowCode,
+        wgRowName,
+        wgRowWeight,
+        wg3RowCode,
+        wg3RowName,
+        wg3RowWeight,
+        wg3Msg,
         hasTwseLink,
         hasRestoreBtn,
         emptyRowsTxt,
@@ -1580,6 +1606,16 @@ try {
     assert.strictEqual(uiFixesRes.etfBtnVisible, true, 'ETF weights button must be visible in lookthrough mode');
     assert(uiFixesRes.djHref00878.includes('etfid=00878.TW'), `Expected MoneyDJ link for 00878, got ${uiFixesRes.djHref00878}`);
     assert(uiFixesRes.djHref0050.includes('etfid=0050.TW'), `Expected MoneyDJ link for 0050, got ${uiFixesRes.djHref0050}`);
+    assert.strictEqual(uiFixesRes.wgHref00878, 'https://www.wantgoo.com/stock/etf/00878/constituent', `Expected WantGoo link for 00878, got ${uiFixesRes.wgHref00878}`);
+    assert.strictEqual(uiFixesRes.wgHref00999a, 'https://www.wantgoo.com/stock/etf/00999a/constituent', `Expected lowercase WantGoo link for 00999A, got ${uiFixesRes.wgHref00999a}`);
+    assert.strictEqual(uiFixesRes.wgHref0050, 'https://www.wantgoo.com/stock/etf/0050/constituent', `Expected WantGoo link for 0050, got ${uiFixesRes.wgHref0050}`);
+    assert.strictEqual(uiFixesRes.wgRowCode, '2330', `Expected WantGoo parsed code 2330, got ${uiFixesRes.wgRowCode}`);
+    assert.strictEqual(uiFixesRes.wgRowName, '台積電', `Expected WantGoo parsed name 台積電, got ${uiFixesRes.wgRowName}`);
+    assert.strictEqual(Number(uiFixesRes.wgRowWeight), 18.24, `Expected WantGoo parsed weight 18.24, got ${uiFixesRes.wgRowWeight}`);
+    assert.strictEqual(uiFixesRes.wg3RowCode, '2330', `Expected WantGoo 3-line parsed code 2330, got ${uiFixesRes.wg3RowCode}`);
+    assert.strictEqual(uiFixesRes.wg3RowName, '台積電', `Expected WantGoo 3-line parsed name 台積電, got ${uiFixesRes.wg3RowName}`);
+    assert.strictEqual(Number(uiFixesRes.wg3RowWeight), 59.71, `Expected WantGoo 3-line parsed weight 59.71, got ${uiFixesRes.wg3RowWeight}`);
+    assert(!uiFixesRes.wg3Msg.includes('略過'), `Expected 0 skipped lines for 3-line WantGoo paste, got: ${uiFixesRes.wg3Msg}`);
     assert.strictEqual(uiFixesRes.hasTwseLink, false, 'ETFortune link must be removed from ETF weights modal');
     assert.strictEqual(uiFixesRes.hasRestoreBtn, false, 'Restore builtin button must be removed from ETF weights modal');
     assert(uiFixesRes.emptyRowsTxt.includes('尚無成分股明細'), 'Unconfigured ETF must start empty without builtin weights');

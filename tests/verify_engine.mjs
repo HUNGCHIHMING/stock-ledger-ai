@@ -10,6 +10,8 @@ import {
   MARGIN_INTEREST_LOT_POLICY,
   calcStockMetrics,
   calcPortfolioSummary,
+  resolveStockAnalysis,
+  resolveTargetPriceMeta,
   calcDrawdownSeries,
   calcAnnualStats,
   diagnoseFinancials,
@@ -940,6 +942,61 @@ try {
   assert(parsedDj.holdings.some((h) => h.code === '2330' && Math.abs(h.weight - 56.25) < 1e-6), 'Name-only MoneyDJ row must resolve 2330 via dict');
   assert(parsedDj.holdings.some((h) => h.code === '2317' && Math.abs(h.weight - 4.8) < 1e-6), 'Combined code+name cell must parse 2317');
   assert(parsedDj.holdings.some((h) => h.code === '2454' && Math.abs(h.weight - 5.1) < 1e-6), 'Paren code in TSV cell must parse 2454');
+
+  // (a3) 玩股網（WantGoo）單行 TSV（名稱 空白 代號 + 4 位整數股價）與雙行換行格式解析
+  const parsedWg = parseEtfHoldingsText([
+    '股票名稱\t股價\t漲跌\t漲跌幅\t持有股數\t股數增減\t市值(億)\t權重\t自選',
+    '台積電 2330\t1085\t+15\t+1.40%\t12,345,000\t+100,000\t281,340.50\t18.24%',
+    '奇鋐 3017\t680.50\t-12.50\t-1.80%\t1,200,000\t-50,000\t2,500.12\t8.01%',
+    '輝達 NVDA\t135.2\t+2.1\t+1.58%\t500,000\t+10,000\t21,000.00\t5.50%',
+    '測試主動ETF 00999A\t12.35\t+0.15\t+1.23%\t100,000\t0\t500.00\t2.10%',
+  ].join('\n'));
+  assert.strictEqual(parsedWg.holdings.length, 4, `Expected 4 WantGoo holdings, got ${parsedWg.holdings.length}`);
+  assert.strictEqual(parsedWg.skippedLines, 1, `Expected only header skipped, got ${parsedWg.skippedLines}`);
+  assert(parsedWg.holdings.some((h) => h.code === '2330' && h.name === '台積電' && Math.abs(h.weight - 18.24) < 1e-6), 'WantGoo row must not confuse 4-digit price 1085 with stock code');
+  assert(parsedWg.holdings.some((h) => h.code === '3017' && h.name === '奇鋐' && Math.abs(h.weight - 8.01) < 1e-6), 'WantGoo decimal price row must parse 3017');
+  assert(parsedWg.holdings.some((h) => h.code === 'NVDA' && h.name === '輝達' && Math.abs(h.weight - 5.5) < 1e-6), 'WantGoo US ticker cell must parse NVDA');
+  assert(parsedWg.holdings.some((h) => h.code === '00999A' && Math.abs(h.weight - 2.1) < 1e-6), 'WantGoo active ETF code 00999A must parse');
+
+  const parsedWgWrap = parseEtfHoldingsText([
+    '台積電',
+    '2330\t1,085.00\t+15\t+1.40%\t12,345,000\t+100,000\t281,340.50\t18.24%',
+    '測股甲',
+    '9988\t50.00\t+1\t+2.04%\t100,000\t0\t10.00\t3.50%',
+  ].join('\n'));
+  assert.strictEqual(parsedWgWrap.holdings.length, 2, `Expected 2 wrapped WantGoo holdings, got ${parsedWgWrap.holdings.length}`);
+  assert.strictEqual(parsedWgWrap.skippedLines, 0, `Wrapped name lines must not count as skipped, got ${parsedWgWrap.skippedLines}`);
+  assert(parsedWgWrap.holdings.some((h) => h.code === '2330' && h.name === '台積電' && Math.abs(h.weight - 18.24) < 1e-6));
+  assert(parsedWgWrap.holdings.some((h) => h.code === '9988' && h.name === '測股甲' && Math.abs(h.weight - 3.5) < 1e-6), 'Wrapped unknown stock name must carry over from pendingName');
+
+  // 實測 3 行格式（股名 \n 代號 \n 數據列），不可將 4 位數股價 2175 誤判為股票代號
+  const parsedWg3Line = parseEtfHoldingsText([
+    '台積電',
+    '2330',
+    '2175\t35\t1.64%\t687,754,156\t+139,843\t564,028.94\t59.71%',
+    '測股甲',
+    '9988',
+    '--\t--\t--\t100,000\t--\t--\t3.50%',
+  ].join('\n'));
+  assert.strictEqual(parsedWg3Line.holdings.length, 2, `Expected 2 3-line WantGoo holdings, got ${parsedWg3Line.holdings.length}`);
+  assert.strictEqual(parsedWg3Line.skippedLines, 0, `3-line WantGoo format must not skip lines, got ${parsedWg3Line.skippedLines}`);
+  assert(parsedWg3Line.holdings.some((h) => h.code === '2330' && h.name === '台積電' && Math.abs(h.weight - 59.71) < 1e-6), '3-line format must keep 2330/台積電 and not misread 2175');
+  assert(parsedWg3Line.holdings.some((h) => h.code === '9988' && h.name === '測股甲' && Math.abs(h.weight - 3.5) < 1e-6), '3-line format with -- placeholders must parse 9988');
+
+  // 2 行格式（單獨代號 + 純數據列）自動由字典補回股名
+  const parsedWg2LineCode = parseEtfHoldingsText([
+    '2330',
+    '2175\t35\t1.64%\t687,754,156\t+139,843\t564,028.94\t59.71%',
+  ].join('\n'));
+  assert.strictEqual(parsedWg2LineCode.holdings.length, 1);
+  assert.strictEqual(parsedWg2LineCode.skippedLines, 0);
+  assert(parsedWg2LineCode.holdings[0].code === '2330' && parsedWg2LineCode.holdings[0].name === '台積電' && Math.abs(parsedWg2LineCode.holdings[0].weight - 59.71) < 1e-6);
+
+  // 無空白中文＋代號單格格式（如「台積電2330」）
+  const parsedWgNoSpace = parseEtfHoldingsText('台積電2330\t2175\t35\t1.64%\t687,754,156\t+139,843\t564,028.94\t59.71%');
+  assert.strictEqual(parsedWgNoSpace.holdings.length, 1);
+  assert.strictEqual(parsedWgNoSpace.skippedLines, 0);
+  assert(parsedWgNoSpace.holdings[0].code === '2330' && parsedWgNoSpace.holdings[0].name === '台積電' && Math.abs(parsedWgNoSpace.holdings[0].weight - 59.71) < 1e-6);
 
   // (b) 未自訂時不內建任何基準權重，維持未展開單檔判斷
   assert.strictEqual(getEffectiveEtfHoldings('0050', {}), null, 'No builtin ETF holdings should exist');
@@ -1884,6 +1941,96 @@ try {
   assert.strictEqual(sAvg.totalMarginLoan, 0, 'Stress portfolio must have 0 margin loan');
   assert.strictEqual(Math.round(sAvg.totalRealizedPnl), expectedRealized, '10k-tx AVG realized PnL must close exactly');
   assert.strictEqual(Math.round(sFifo.totalRealizedPnl), expectedRealized, '10k-tx FIFO realized PnL must close exactly');
+}
+
+// 目標價來源同步與本機／AI／手動／舊資料判讀測試（方案 A）
+{
+  const tpStock = {
+    code: '9876',
+    name: '合成測試股A',
+    category: '個股',
+    market: 'TPEx',
+    currentPrice: 1850,
+    analysis: { targetPrice: 1800, stopLossPrice: 1400, outlook: '舊版帳務摘要' },
+  };
+  const tpData = {
+    stocks: [tpStock],
+    transactions: [],
+    dayTrades: [],
+    monthlyPayments: [],
+    capitalFlows: [],
+    navSnapshots: [],
+    loanConfig: { bankDisbursement: 0, loans: [] },
+  };
+
+  // (1) 無看盤頁筆記 → fallback 舊 stock.analysis，標記 legacy_ledger
+  const sumFallback = calcPortfolioSummary(tpData, 'avg', '2026-12-30', {});
+  const mFallback = sumFallback.stockMetrics[0];
+  assert.strictEqual(mFallback.targetPrice, 1800, 'Fallback should keep legacy stock.analysis.targetPrice');
+  assert.strictEqual(mFallback.targetPriceMeta.sourceKey, 'legacy_ledger');
+  assert.strictEqual(mFallback.targetPriceMeta.fromNotes, false);
+  assert(mFallback.targetPriceMeta.basis.includes('stock.analysis'), 'Legacy basis should explain source');
+
+  // (2) 看盤頁筆記明確清空為 null → 方案 A 清空目標價
+  const sumCleared = calcPortfolioSummary(tpData, 'avg', '2026-12-30', {
+    9876: { targetPrice: null, stopLossPrice: null, outlook: '已清空目標價' },
+  });
+  assert.strictEqual(sumCleared.stockMetrics[0].targetPrice, null, 'Explicit null in notes must clear legacy targetPrice');
+  assert.strictEqual(sumCleared.stockMetrics[0].targetPriceMeta.fromNotes, true);
+  assert.strictEqual(resolveStockAnalysis(tpStock, { 9876: { outlook: '新' } }).analysis.outlook, '新');
+
+  // (3) 雙源（本機 + Gemini）同時存在 → hasBothLocalAndAi 與 alternatives 完整
+  const dualNotes = {
+    9876: {
+      targetPrice: 1980,
+      targetPriceSource: 'gemini',
+      targetPriceModelTag: 'GEMINI · gemini-2.5-pro',
+      targetPriceBasis: '2027 預估 EPS 110 × 18x 本益比',
+      outlookActiveProvider: 'gemini',
+      outlookByProvider: {
+        local: {
+          provider: 'local',
+          modelTag: '本機診斷引擎（免 Key）',
+          targetPrice: 1920,
+          targetPriceBasis: '技術目標 × 55% + 估值目標 × 45% → $1920',
+          updatedAt: '2026-12-30 09:00',
+        },
+        gemini: {
+          provider: 'gemini',
+          modelTag: 'GEMINI · gemini-2.5-pro',
+          targetPrice: 1980,
+          targetPriceBasis: '2027 預估 EPS 110 × 18x 本益比',
+          updatedAt: '2026-12-30 10:00',
+        },
+      },
+    },
+  };
+  const mDual = calcPortfolioSummary(tpData, 'avg', '2026-12-30', dualNotes).stockMetrics[0];
+  assert.strictEqual(mDual.targetPrice, 1980);
+  assert.strictEqual(mDual.targetPriceMeta.sourceKey, 'gemini');
+  assert.strictEqual(mDual.targetPriceMeta.basis, '2027 預估 EPS 110 × 18x 本益比');
+  assert.strictEqual(mDual.targetPriceMeta.hasBothLocalAndAi, true);
+  assert.strictEqual(mDual.targetPriceMeta.alternatives.length, 2);
+  assert.strictEqual(mDual.targetPriceMeta.alternatives.find((a) => a.provider === 'gemini')?.isActive, true);
+  assert.strictEqual(mDual.targetPriceMeta.alternatives.find((a) => a.provider === 'local')?.isActive, false);
+
+  // (4) 舊快取未記錄 targetPriceSource → 依數值自動推斷來源
+  const inferredLocal = resolveTargetPriceMeta(tpStock, {
+    9876: {
+      targetPrice: 1900,
+      outlookActiveProvider: 'local',
+      outlookByProvider: { local: { targetPrice: 1900 } },
+    },
+  });
+  assert.strictEqual(inferredLocal.sourceKey, 'local');
+  const inferredManual = resolveTargetPriceMeta(tpStock, {
+    9876: {
+      targetPrice: 2050,
+      outlookActiveProvider: 'local',
+      outlookByProvider: { local: { targetPrice: 1900 } },
+    },
+  });
+  assert.strictEqual(inferredManual.sourceKey, 'manual');
 }
 
 console.log('ALL FINANCIAL ENGINE + CREDIT + MULTI-LOAN + DIV-INFER + SYMBOL-DICT + ETF-LOOKTHROUGH + DAYTRADE-TREND + BACKUP-EXPORT-ROUNDTRIP + PRICES-SYNC ASSERTIONS PASSED (ESM)!');

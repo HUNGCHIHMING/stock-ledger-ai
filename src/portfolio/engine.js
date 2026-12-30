@@ -1,6 +1,7 @@
 import { todayLocalISO } from '../shared/format.js';
+import { resolveStockAnalysis, resolveTargetPriceMeta } from '../shared/target_price_meta.js';
 
-export { todayLocalISO };
+export { todayLocalISO, resolveStockAnalysis, resolveTargetPriceMeta };
 
 export const TX_TYPE_ORDER = {
   買進: 0,
@@ -1031,7 +1032,7 @@ export function calcXIRR(cashflows) {
   return null;
 }
 
-export function calcStockMetrics(stock, stockTxs, stockDayTrades, costMethod, todayISO) {
+export function calcStockMetrics(stock, stockTxs, stockDayTrades, costMethod, todayISO, notesByCode = null) {
   const sortedTxs = sortTransactionsChronological(stockTxs);
   const machine = createPositionMachine(costMethod);
   const cashflows = [];
@@ -1084,8 +1085,9 @@ export function calcStockMetrics(stock, stockTxs, stockDayTrades, costMethod, to
   const totalRoi = st.totalBuyCost > 0 ? totalPnl / st.totalBuyCost : 0;
   const xirr = calcXIRR(cashflows);
 
-  const ana = stock.analysis || {};
-  const targetPrice = Number(ana.targetPrice) > 0 ? Number(ana.targetPrice) : null;
+  const { analysis: ana } = resolveStockAnalysis(stock, notesByCode);
+  const targetPriceMeta = resolveTargetPriceMeta(stock, notesByCode);
+  const targetPrice = targetPriceMeta.targetPrice;
   const stopLossPrice = Number(ana.stopLossPrice) > 0 ? Number(ana.stopLossPrice) : null;
   const targetUpsidePct = targetPrice && currentPrice > 0 ? (targetPrice - currentPrice) / currentPrice : null;
   const stopLossBufferPct = stopLossPrice && currentPrice > 0 ? (currentPrice - stopLossPrice) / currentPrice : null;
@@ -1144,6 +1146,7 @@ export function calcStockMetrics(stock, stockTxs, stockDayTrades, costMethod, to
     totalRoi,
     xirr,
     targetPrice,
+    targetPriceMeta,
     stopLossPrice,
     targetUpsidePct,
     stopLossBufferPct,
@@ -1164,7 +1167,7 @@ export function getCumulativeCapitalIn(capitalFlows, upToDateISO) {
   return sum;
 }
 
-export function calcPortfolioSummary(data, costMethod = 'avg', todayISO = todayLocalISO()) {
+export function calcPortfolioSummary(data, costMethod = 'avg', todayISO = todayLocalISO(), notesByCode = null) {
   const stocksList = data.stocks || [];
   const knownCodes = new Set(stocksList.map((s) => s.code));
   const codeByName = new Map(stocksList.filter((s) => s && s.name).map((s) => [s.name, s.code]));
@@ -1190,7 +1193,7 @@ export function calcPortfolioSummary(data, costMethod = 'avg', todayISO = todayL
   }
 
   const stockMetrics = stocksList.map((st) =>
-    calcStockMetrics(st, txByCode.get(st.code) || [], dtByCode.get(st.code) || [], costMethod, todayISO)
+    calcStockMetrics(st, txByCode.get(st.code) || [], dtByCode.get(st.code) || [], costMethod, todayISO, notesByCode)
   );
 
   let totalBuyCost = 0;

@@ -1,8 +1,8 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.1.0";
-  var APP_VERSION_NUM = "1.1.0";
+  var APP_VERSION = "v1.1.1";
+  var APP_VERSION_NUM = "1.1.1";
   var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
@@ -358,6 +358,12 @@
       note: "僅提供外部搜尋連結，不直接抓取 RSS；新聞版權歸各媒體所有"
     },
     {
+      service: "玩股網 WantGoo / MoneyDJ 理財網（純外部連結）",
+      domains: "www.wantgoo.com / www.moneydj.com 外部連結",
+      purpose: "ETF 成分股查閱外連（於帳務頁點擊另開原站，以玩股網為主、MoneyDJ 為備援，供手動複製貼上設定集中度穿透）",
+      note: "僅提供外部網頁連結，不發送背景請求亦不放寬 CSP；資料版權與正確性以原站及各投信官方公告為準"
+    },
+    {
       service: "Google Gemini API",
       domains: "generativelanguage.googleapis.com",
       purpose: "使用者自帶 API Key 之 AI 分析",
@@ -585,7 +591,7 @@
       subtitle: "集中管理所有現股、融資融券與已出清標的。",
       callouts: [
         { num: "1", title: "持股篩選與即時搜尋", desc: "可切換「僅看目前持股」或顯示全部歷史標的，並支援代號、名稱與筆記關鍵字篩選。" },
-        { num: "2", title: "個股績效與提醒標籤", desc: "自動標示達目標價、觸及停損或融資維持率警示；點擊任一列即可開啟右側明細抽屜。" },
+        { num: "2", title: "個股績效與提醒標籤", desc: "自動同步看盤頁「基本面與展望」目標價並顯示來源膠囊（本機／AI／手動／舊資料），點擊來源卡片可檢視算式、雙源對照並直達該股基本面與展望頁；點擊列中其餘位置開啟右側明細抽屜。" },
         { num: "3", title: "除權息自動推算", desc: "比對歷年除權息紀錄與當下持股數，快速補齊漏記的現金股利與股票股利。" }
       ]
     },

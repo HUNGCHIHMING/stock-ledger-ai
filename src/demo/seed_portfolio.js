@@ -595,11 +595,83 @@ export function buildDemoPortfolioData(nowDate = new Date(), realSnapshotOverrid
 
 export function buildDemoNotes(nowDate = new Date()) {
   const todayRef = getDemoReferenceDate(nowDate);
+  const local2317Basis = '基本面 B（穩健獲利）技術目標 1.16x × 55% ＋ 合理 PE 估值 × 45%，依台股檔位取整 → $255';
+  const local2330Basis = '基本面 A（強勁成長）技術目標 1.24x × 55% ＋ 合理 PE 估值 × 45%，依台股檔位取整 → $1,210';
+  const gemini2330Basis = '先進製程與 CoWoS 產能滿載，以預估年度 EPS × 22x 合理本益比估算';
   return {
-    '2330': { code: '2330', name: '台積電', targetPrice: 1250, stopLoss: 960, thesis: '先進製程市占領先，CoWoS 與 2nm 產能擴充支撐中長期毛利率維持高檔。', outlook: '未來兩季 AI 加速器需求持續強勁，觀察資本支出節奏與匯率變化。', catalysts: '法說會上修展望、新世代 AI 晶片量產、海外晶圓廠良率爬坡。', risks: '地緣政治變數、終端消費電子復甦偏緩、美元走弱影響毛利。', updatedAt: todayRef },
-    '0050': { code: '0050', name: '元大台灣50', targetPrice: null, stopLoss: null, thesis: '作為核心被動配置，長期參與台灣市值前 50 大企業獲利成長。', outlook: '採定期定額紀律扣款，回測半年線或季線再適度單筆加碼。', catalysts: '權值股獲利成長與外資回流。', risks: '單一權值股占比高，需留意科技循環修正幅度。', updatedAt: todayRef },
-    '2454': { code: '2454', name: '聯發科', targetPrice: 1580, stopLoss: 1180, thesis: '旗艦手機 SoC 份額穩定提升，邊緣 AI 與車用平台貢獻新成長曲線。', outlook: '追蹤新一代旗艦晶片毛利率表現與 ASIC 專案進度。', catalysts: '旗艦機換機潮、雲端客製化晶片訂單落地。', risks: '同業價格競爭、手機終端需求低於預期。', updatedAt: todayRef },
-    '2317': { code: '2317', name: '鴻海', targetPrice: 255, stopLoss: 185, thesis: 'AI 伺服器機櫃出貨放量帶動營收結構改善，評價具重估空間。', outlook: '留意融資水位變化，波段操作優先分批降槓桿鎖定利潤。', catalysts: '伺服器月營收續創新高、電動車代工新客戶公布。', risks: '消費性產品季節性淡季、供應鏈組裝良率與毛利率稀釋。', updatedAt: todayRef },
-    '00878': { code: '00878', name: '國泰永續高股息', targetPrice: null, stopLoss: null, thesis: '提供穩定季度現金流，降低整體投資組合波動度。', outlook: '續抱領息，配息再投入或搭配低檔加碼核心部位。', catalysts: '成分股填息動能與穩定獲利配發率。', risks: '成分股股息殖利率回落或金融/電子族群同步回檔。', updatedAt: todayRef },
+    '2330': {
+      code: '2330',
+      name: '台積電',
+      targetPrice: 1250,
+      targetPriceSource: 'gemini',
+      targetPriceModelTag: '[示範模擬] Gemini',
+      targetPriceBasis: gemini2330Basis,
+      targetPriceUpdatedAt: todayRef,
+      stopLossPrice: 960,
+      thesis: '先進製程市占領先，CoWoS 與 2nm 產能擴充支撐中長期毛利率維持高檔。',
+      outlook: '未來兩季 AI 加速器需求持續強勁，觀察資本支出節奏與匯率變化。',
+      catalysts: '法說會上修展望、新世代 AI 晶片量產、海外晶圓廠良率爬坡。',
+      risks: '地緣政治變數、終端消費電子復甦偏緩、美元走弱影響毛利。',
+      outlookActiveProvider: 'gemini',
+      outlookByProvider: {
+        gemini: {
+          provider: 'gemini',
+          modelTag: '[示範模擬] Gemini',
+          targetPrice: 1250,
+          targetPriceBasis: gemini2330Basis,
+          updatedAt: todayRef,
+        },
+        local: {
+          provider: 'local',
+          modelTag: '本機診斷引擎（免 Key）',
+          targetPrice: 1210,
+          targetPriceBasis: local2330Basis,
+          updatedAt: todayRef,
+        },
+      },
+      updatedAt: todayRef,
+    },
+    '0050': { code: '0050', name: '元大台灣50', targetPrice: null, stopLossPrice: null, thesis: '作為核心被動配置，長期參與台灣市值前 50 大企業獲利成長。', outlook: '採定期定額紀律扣款，回測半年線或季線再適度單筆加碼。', catalysts: '權值股獲利成長與外資回流。', risks: '單一權值股占比高，需留意科技循環修正幅度。', updatedAt: todayRef },
+    '2454': {
+      code: '2454',
+      name: '聯發科',
+      targetPrice: 1580,
+      targetPriceSource: 'manual',
+      targetPriceModelTag: '手動設定',
+      targetPriceBasis: '由使用者於看盤頁「個人目標價」欄位手動輸入並儲存',
+      targetPriceUpdatedAt: todayRef,
+      stopLossPrice: 1180,
+      thesis: '旗艦手機 SoC 份額穩定提升，邊緣 AI 與車用平台貢獻新成長曲線。',
+      outlook: '追蹤新一代旗艦晶片毛利率表現與 ASIC 專案進度。',
+      catalysts: '旗艦機換機潮、雲端客製化晶片訂單落地。',
+      risks: '同業價格競爭、手機終端需求低於預期。',
+      updatedAt: todayRef,
+    },
+    '2317': {
+      code: '2317',
+      name: '鴻海',
+      targetPrice: 255,
+      targetPriceSource: 'local',
+      targetPriceModelTag: '本機診斷引擎（免 Key）',
+      targetPriceBasis: local2317Basis,
+      targetPriceUpdatedAt: todayRef,
+      stopLossPrice: 185,
+      thesis: 'AI 伺服器機櫃出貨放量帶動營收結構改善，評價具重估空間。',
+      outlook: '留意融資水位變化，波段操作優先分批降槓桿鎖定利潤。',
+      catalysts: '伺服器月營收續創新高、電動車代工新客戶公布。',
+      risks: '消費性產品季節性淡季、供應鏈組裝良率與毛利率稀釋。',
+      outlookActiveProvider: 'local',
+      outlookByProvider: {
+        local: {
+          provider: 'local',
+          modelTag: '本機診斷引擎（免 Key）',
+          targetPrice: 255,
+          targetPriceBasis: local2317Basis,
+          updatedAt: todayRef,
+        },
+      },
+      updatedAt: todayRef,
+    },
+    '00878': { code: '00878', name: '國泰永續高股息', targetPrice: null, stopLossPrice: null, thesis: '提供穩定季度現金流，降低整體投資組合波動度。', outlook: '續抱領息，配息再投入或搭配低檔加碼核心部位。', catalysts: '成分股填息動能與穩定獲利配發率。', risks: '成分股股息殖利率回落或金融/電子族群同步回檔。', updatedAt: todayRef },
   };
 }

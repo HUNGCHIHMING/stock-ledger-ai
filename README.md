@@ -8,7 +8,7 @@
 **沒有伺服器、不用註冊帳號**，所有資料與金鑰都只存在你自己的電腦裡，並用主密碼加密保護。
 
 <p>
-  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.1.0-2563eb?style=flat-square" /></a>
+  <a href="CHANGELOG.md"><img alt="版本" src="https://img.shields.io/badge/版本-v1.1.1-2563eb?style=flat-square" /></a>
   <a href="LICENSE"><img alt="授權" src="https://img.shields.io/badge/授權-Apache--2.0-16a34a?style=flat-square" /></a>
   <a href="#快速開始"><img alt="安裝" src="https://img.shields.io/badge/安裝-免安裝%20雙擊即用-f59e0b?style=flat-square" /></a>
   <a href="#資料安全嗎"><img alt="隱私" src="https://img.shields.io/badge/隱私-資料只留本機-7c3aed?style=flat-square" /></a>
@@ -45,7 +45,7 @@
 | **📊 持股記帳總管** | 支援現股買賣、融資融券、多筆借貸還款、當沖、除權息（含漏登推算）、ETF 成分股穿透曝險與資金進出紀錄，自動計算手續費、證交稅、資產淨值曲線與年化報酬率。 |
 | **📈 互動 K 線與技術圖表** | 支援 1 個月到全歷史區間切換、均線與常用技術指標、以及除權息價格還原檢視，看盤免切來切去。 |
 | **🤖 免金鑰也能看的分析** | 技術面、財報（ETF 自動略過）、基本面展望與大盤戰情室，打開就能自動產生快速重點整理，想更深入再接自己的 AI 帳號。 |
-| **📝 研究筆記與自選清單** | 幫每檔股票記下目標價、停損價、投資論點、催化劑與風險提醒，跟帳務和 K 線放一起管理。 |
+| **📝 研究筆記與自選清單** | 幫每檔股票記下目標價、停損價、投資論點、催化劑與風險提醒；目標價與展望會自動同步至帳務頁並標示來源（本機／AI／手動）與計算依據，點擊卡片可直達「基本面與展望」分頁。 |
 | **📂 跨平台匯入與匯出** | 支援 Excel、Numbers、LibreOffice、CSV、TSV、JSON 批次匯入，內建「📥 下載範例範本」互動視窗，自動略過重複交易；也能匯出成 Markdown 放進 Obsidian / Notion。 |
 | **🧭 頁內引導與聚光燈導覽** | 內建「`ⓘ 引導`（代入當下真實數字算式）」與「`🎯 導覽`（跨分頁聚光燈教學，涵蓋底部設定選單）」，搭配 `guide.html` 6 張編號介面圖解，新手也能快速上手。 |
 | **🔒 本機加密、隨時帶走** | 所有敏感資料與金鑰都以主密碼加密保存；內建「緊急救援金鑰」，忘了主密碼也能無損救回資料。 |

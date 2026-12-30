@@ -2,6 +2,18 @@
 
 本專案遵循 [Semantic Versioning](https://semver.org/) 語意化版本規範。
 
+## [1.1.1] - 2026-12-30
+
+### 新增功能與體驗改善
+- **帳務頁與看盤頁目標價同步及來源／算式揭露 (`src/shared/target_price_meta.js`、`src/portfolio/*`、`src/analysis/*`、`src/ai/*`、`analysis.html`、`styles.css`)**：
+  - 帳務頁（`stock.html`）優先讀取看盤頁「基本面與展望」筆記（`tw_stock_analysis_notes_v1`），無筆記時 fallback 至舊 `stock.analysis`，支援即時同步目標價／停損價／展望摘要與手動清空。
+  - 本機診斷引擎（`src/ai/local_diag.js`）與 AI 展望 Prompt（`src/ai/prompts.js`）輸出具體目標價計算依據（`targetPriceBasis`），快取與筆記儲存同步追蹤目標價來源（本機／各家 AI／網頁匯入／手動／舊資料）。
+  - 帳務頁目標價旁新增來源膠囊按鈕，懸浮或點擊展開寬版卡片，明確區隔「基本面與展望」與「技術分析（TP1/TP2）」分頁、列出實際算式與本機／AI 雙源對照，點擊卡片可直接跳轉該股 `analysis.html?code=<代號>&tab=analysis`；看盤頁個人目標價欄下方亦同步呈現來源與對照清單。
+  - 修正線上互動示範模式筆記／自選 Vault 鍵名以同步展示目標價與來源對照（`src/demo/mode.js`、`src/demo/seed_portfolio.js`、`src/demo/seed_market.js`）。
+- **ETF 成分股穿透支援玩股網外連與多行貼上解析 (`stock.html`、`src/portfolio/etf_lookthrough.js`、`src/guide/app.js`、`THIRD_PARTY_LICENSES.md`)**：
+  - ETF 成分股設定視窗新增「玩股網成分股（推薦）」外部連結並保留 MoneyDJ 作為備援（純外部連結、不發背景請求、不放寬 CSP），並同步登錄於公開資料來源清單。
+  - `parseEtfHoldingsText` 支援多行一筆貼上格式（如玩股網「股名／代號／數據列」或「代號／數據列」跨行結構）與對應單元／E2E 測試；並修正除權息推算與 ETF 權重設定視窗關閉鈕換行擠壓（`whitespace-nowrap shrink-0`）。
+
 ## [1.1.0] - 2026-12-30
 
 ### 新增功能

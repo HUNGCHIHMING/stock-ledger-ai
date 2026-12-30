@@ -1345,10 +1345,25 @@ export function diagnoseFundamentalLocal(ctx) {
 
   if (etfMode) {
     const sub = detectEtfSubtype(stockCode, stockName, industry);
+    const subLabel =
+      sub === 'bond'
+        ? '債券型 ETF'
+        : sub === 'dividend'
+          ? '高股息 ETF'
+          : sub === 'leveraged'
+            ? '槓桿／反向 ETF'
+            : '市值／主題型 ETF';
     const upMult = sub === 'bond' ? 1.07 : sub === 'leveraged' ? 1.18 : sub === 'dividend' ? 1.10 : 1.14;
     const stopFloor = sub === 'bond' ? 0.94 : sub === 'leveraged' ? 0.85 : 0.90;
     const posAdj = diag?.pos52Pct !== undefined && diag?.pos52Pct >= 85 ? -0.025 : diag?.pos52Pct <= 25 ? 0.03 : 0;
     const sugTarget = close > 0 ? roundTwPrice(close * (upMult + posAdj), tickOpts) : null;
+    const targetPriceBasis = sugTarget !== null
+      ? `基準現價 $${close}｜${subLabel} 基準乘數 ${upMult.toFixed(2)}x${
+          posAdj !== 0
+            ? `，52 週位階 ${posStr} 調整 ${posAdj > 0 ? '+' : ''}${(posAdj * 100).toFixed(1)}%（合計 ${(upMult + posAdj).toFixed(3)}x）`
+            : `（52 週位階 ${posStr}，無位階加減碼）`
+        }，按台股檔位取整 → $${sugTarget}`
+      : '';
     const maAnchor = diag?.ma60 && diag.ma60 < close ? diag.ma60 * 0.97 : diag?.ma20 && diag.ma20 < close ? diag.ma20 * 0.96 : close * stopFloor;
     const sugStop = close > 0 ? roundTwPrice(Math.min(close * (stopFloor + 0.03), Math.max(close * 0.82, maAnchor)), tickOpts) : null;
 
@@ -1371,6 +1386,7 @@ export function diagnoseFundamentalLocal(ctx) {
         risks: `1. 成分產業集中度高、單一權值股或利率匯率波動風險。\n2. 市價與淨值（NAV）大幅溢價時追高風險。\n3. 技術面若帶量跌破季線防守位須控管部位水位。`,
         suggestedTargetPrice: sugTarget,
         suggestedStopLoss: sugStop,
+        targetPriceBasis,
       },
       modelTag: '本機資料彙整（免 Key）',
       updatedAt: todayLocalISO(),
@@ -1397,6 +1413,7 @@ export function diagnoseFundamentalLocal(ctx) {
   // 動態推算合理目標價（不再寫死 close * 1.15）
   let sugTarget = null;
   let sugStop = null;
+  let targetPriceBasis = '';
   if (close > 0) {
     const tierMult =
       fp.tier === 'high_growth' ? 1.24
@@ -1405,10 +1422,10 @@ export function diagnoseFundamentalLocal(ctx) {
       : 1.11;
     const technicalTarget = close * tierMult;
     const valTarget = fp.ttmEps !== null && fp.ttmEps > 0 ? fp.ttmEps * fp.fairPeMid : null;
-    const blendTarget =
-      valTarget && valTarget > close * 1.03 && valTarget < close * 1.55
-        ? technicalTarget * 0.55 + valTarget * 0.45
-        : technicalTarget;
+    const usedBlend = Boolean(valTarget && valTarget > close * 1.03 && valTarget < close * 1.55);
+    const blendTarget = usedBlend
+      ? technicalTarget * 0.55 + valTarget * 0.45
+      : technicalTarget;
     sugTarget = roundTwPrice(Math.max(close * 1.04, Math.min(close * 1.45, blendTarget)), tickOpts);
 
     const stopBasePct = fp.tier === 'headwind' ? 0.94 : fp.tier === 'high_growth' ? 0.90 : 0.92;
@@ -1416,6 +1433,17 @@ export function diagnoseFundamentalLocal(ctx) {
     sugStop = roundTwPrice(Math.min(close * stopBasePct, Math.max(close * 0.82, maAnchor)), tickOpts);
     if (sugStop >= close) sugStop = stepTwTick(close, -1, tickOpts);
     if (sugTarget <= close) sugTarget = stepTwTick(close, 1, tickOpts);
+
+    const epsLbl = fp.epsIsAnnualized ? '年化' : 'TTM';
+    if (usedBlend) {
+      targetPriceBasis = `基準現價 $${close}｜基本面 ${fp.grade}（${fp.gradeLabel}）技術目標 ${tierMult.toFixed(2)}x（$${technicalTarget.toFixed(1)}）× 55% ＋ 估值目標（${epsLbl} EPS ${fp.ttmEps.toFixed(2)} × 合理 PE ${fp.fairPeMid.toFixed(1)}x ＝ $${valTarget.toFixed(1)}）× 45% ＝ $${blendTarget.toFixed(1)}，限制區間 +4%～+45% 並按台股檔位取整 → $${sugTarget}`;
+    } else {
+      const noBlendReason =
+        fp.ttmEps === null || fp.ttmEps <= 0
+          ? '無正 EPS，未採估值混算'
+          : `估值目標 $${valTarget.toFixed(1)}（${epsLbl} EPS ${fp.ttmEps.toFixed(2)} × 合理 PE ${fp.fairPeMid.toFixed(1)}x）超出 +3%～+55% 混合門檻，未採估值混算`;
+      targetPriceBasis = `基準現價 $${close}｜基本面 ${fp.grade}（${fp.gradeLabel}）技術目標 ${tierMult.toFixed(2)}x（$${technicalTarget.toFixed(1)}；${noBlendReason}），限制區間 +4%～+45% 並按台股檔位取整 → $${sugTarget}`;
+    }
   }
 
   const tierOutlook =
@@ -1461,6 +1489,7 @@ export function diagnoseFundamentalLocal(ctx) {
       risks: riskList.join('\n'),
       suggestedTargetPrice: sugTarget,
       suggestedStopLoss: sugStop,
+      targetPriceBasis,
     },
     modelTag: '本機資料彙整（免 Key）',
     updatedAt: todayLocalISO(),
