@@ -1,6 +1,6 @@
 import { escapeHtml } from '../shared/format.js';
 import { registerDynamicStocks } from '../shared/tw_stocks_dict.js';
-import { calcTradeFees, todayLocalISO } from './engine.js';
+import { calcTradeFees, inferDefaultCategoryByCode, isEtfCategory, todayLocalISO } from './engine.js';
 
 export function normalizeImportDate(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -362,7 +362,7 @@ export function parseBatchTransactionsRows(input, existingStocks = [], existingT
 
     const existSt = stockMap.get(code);
     const name = String(get('name') ?? '').trim() || (existSt ? existSt.name : code);
-    const category = String(get('category') ?? '').trim() || (existSt ? existSt.category : (code.startsWith('00') ? 'ETF' : '個股'));
+    const category = String(get('category') ?? '').trim() || (existSt ? existSt.category : inferDefaultCategoryByCode(code));
     const market = normalizeImportMarket(get('market'), existSt ? existSt.market : 'TWSE');
 
     const priceVal = parseImportNumber(get('price'));
@@ -407,6 +407,9 @@ export function parseBatchTransactionsRows(input, existingStocks = [], existingT
 
     const autoCalc = calcTradeFees({
       type,
+      code,
+      name,
+      date,
       price,
       shares,
       discount,
@@ -618,7 +621,7 @@ export const DT_TEMPLATE_SAMPLE_ROWS = [
 
 export function csvCell(v) {
   let s = String(v ?? '');
-  if (/^[\t\r ]*[=+\-@]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
+  if (/^[\t\r\n ]*[=+\-@|]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
     s = "'" + s;
   }
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -797,6 +800,16 @@ function createBatchImportController(cfg, showToast) {
     panelEl.classList.toggle('hidden', !isBatch);
     btnSingle.className = isBatch ? idleCls : activeCls;
     btnBatch.className = isBatch ? activeCls : idleCls;
+    if (isBatch && globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) {
+      const warnId = `${cfg.panelId}_demoWarn`;
+      if (!document.getElementById(warnId)) {
+        const warn = document.createElement('div');
+        warn.id = warnId;
+        warn.className = 'rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 mb-2';
+        warn.textContent = '⚠ 線上示範環境（明文暫存於分頁記憶體），僅供測試範例檔，請勿匯入真實個人帳務';
+        panelEl.insertBefore(warn, panelEl.firstChild);
+      }
+    }
   }
 
   function renderPreview() {
@@ -1033,7 +1046,7 @@ export function bindBatchImportControllers(ctx) {
             market: t.market,
             currentPrice: t.price > 0 ? t.price : 0,
             analysis: { thesis: '', outlook: '', catalysts: '', risks: '', targetPrice: null, stopLossPrice: null, updatedAt: todayLocalISO() },
-            dividendInfo: { frequency: t.category === 'ETF' ? '季配/半年配' : '年配', nextDividend: { exDate: null, payDate: null, cashDividend: null, stockDividend: 0, status: '待公告', note: '' }, history: [], updatedAt: todayLocalISO() },
+            dividendInfo: { frequency: isEtfCategory(t.category, t.code) ? '季配/半年配' : '年配', nextDividend: { exDate: null, payDate: null, cashDividend: null, stockDividend: 0, status: '待公告', note: '' }, history: [], updatedAt: todayLocalISO() },
             financialReports: { quarterly: [], annual: [], aiAnalysis: { summary: '', model: '', updatedAt: '' }, updatedAt: todayLocalISO() },
           };
           appData.stocks.push(st);

@@ -18,12 +18,21 @@ const codeMap = new Map();
 const nameMap = new Map();
 const allEntries = [];
 
+function inferEtfLabel(code, fallbackCat = 'ETF') {
+  const c = String(code || '').trim().toUpperCase();
+  if (/^00\d{3,4}[LR]$/.test(c)) return '槓反ETF';
+  if (/^00\d{3,4}D$/.test(c)) return '主動債券ETF';
+  if (/^00\d{3,4}B$/.test(c)) return '債券ETF';
+  return fallbackCat || (c.startsWith('00') ? 'ETF' : '個股');
+}
+
 function addEntry(entry, overwrite = false) {
   const code = String((entry && entry.code) || '').trim().toUpperCase();
   const name = String((entry && entry.name) || '').trim().replace(/\|/g, '');
   if (!code || !name) return;
   const market = entry.market === 'TPEx' ? 'TPEx' : 'TWSE';
-  const category = entry.category || (code.startsWith('00') ? 'ETF' : '個股');
+  const rawCat = entry.category || '';
+  const category = rawCat && rawCat !== 'ETF' ? rawCat : inferEtfLabel(code, rawCat || (code.startsWith('00') ? 'ETF' : '個股'));
   const norm = { code, name, market, category };
   if (codeMap.has(code)) {
     if (!overwrite) return;
@@ -56,7 +65,7 @@ export function exportCompactDict() {
   return [...allEntries]
     .sort((a, b) => a.code.localeCompare(b.code))
     .map((e) => {
-      const isEtf = e.category === 'ETF' || e.code.startsWith('00');
+      const isEtf = String(e.category || '').toUpperCase().includes('ETF') || e.code.startsWith('00');
       const flag = e.market === 'TPEx' ? (isEtf ? 'OE' : 'O') : (isEtf ? 'E' : 'T');
       return `${e.code}|${e.name}|${flag}`;
     })

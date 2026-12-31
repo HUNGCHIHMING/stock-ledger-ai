@@ -91,6 +91,14 @@ export const TARGET_PRICE_SOURCE_META = Object.freeze({
   },
 });
 
+export const HORIZON_META = Object.freeze({
+  short: { key: 'short', shortLabel: '短', label: '短期', range: '1~3個月' },
+  medium: { key: 'medium', shortLabel: '中', label: '中期', range: '2~4季' },
+  long: { key: 'long', shortLabel: '長', label: '長期', range: '1~3年+' },
+});
+
+export const HORIZON_KEYS = Object.freeze(['short', 'medium', 'long']);
+
 export const PROVIDER_DISPLAY_ORDER = Object.freeze([
   'gemini',
   'claude',
@@ -176,9 +184,71 @@ export function getDefaultTargetPriceBasis(sourceKey, modelTag = '') {
   return '讀取自帳務本舊欄位（stock.analysis），看盤頁尚未建立此股研究筆記；前往「看盤 → 基本面與展望」儲存或清空目標價後將自動改以看盤頁為準。';
 }
 
-export function resolveTargetPriceMeta(stock, notesByCode) {
+function normalizeHorizonTargetsMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let hasAny = false;
+  for (const hk of HORIZON_KEYS) {
+    const item = raw[hk];
+    if (!item) continue;
+    const p = typeof item === 'object' ? toPosPrice(item.price ?? item.targetPrice) : toPosPrice(item);
+    if (p === null) continue;
+    out[hk] = {
+      price: p,
+      basis: typeof item === 'object' ? String(item.basis || item.note || '').trim() : '',
+    };
+    hasAny = true;
+  }
+  return hasAny ? out : null;
+}
+
+function extractNoTargetNotes(rawHorizonTargets) {
+  const notes = [];
+  if (!rawHorizonTargets || typeof rawHorizonTargets !== 'object' || Array.isArray(rawHorizonTargets)) {
+    return notes;
+  }
+  for (const hk of HORIZON_KEYS) {
+    const it = rawHorizonTargets[hk];
+    if (it && typeof it === 'object' && String(it.basis || it.note || '').trim()) {
+      notes.push({
+        key: hk,
+        label: HORIZON_META[hk].label,
+        basis: String(it.basis || it.note).trim(),
+      });
+    }
+  }
+  return notes;
+}
+
+function buildHorizonDetails(rawHorizonTargets) {
+  const details = [];
+  if (!rawHorizonTargets || typeof rawHorizonTargets !== 'object' || Array.isArray(rawHorizonTargets)) {
+    return details;
+  }
+  for (const hk of HORIZON_KEYS) {
+    const it = rawHorizonTargets[hk];
+    if (!it) continue;
+    const price = typeof it === 'object' ? toPosPrice(it.price ?? it.targetPrice) : toPosPrice(it);
+    const basis = typeof it === 'object' ? String(it.basis || it.note || '').trim() : '';
+    if (price === null && !basis) continue;
+    details.push({
+      key: hk,
+      shortLabel: HORIZON_META[hk].shortLabel,
+      label: HORIZON_META[hk].label,
+      price,
+      basis,
+    });
+  }
+  return details;
+}
+
+export function resolveTargetPriceMeta(stock, notesByCode, opts = {}) {
+  const horizonOverride =
+    opts && ['short', 'medium', 'long'].includes(opts.horizonOverride)
+      ? opts.horizonOverride
+      : null;
   const { analysis, fromNotes } = resolveStockAnalysis(stock, notesByCode);
-  const targetPrice = toPosPrice(analysis.targetPrice);
+  let targetPrice = toPosPrice(analysis.targetPrice);
 
   const rawByProv =
     analysis.outlookByProvider &&
@@ -200,15 +270,45 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
     ...Object.keys(byProv).filter((k) => !PROVIDER_DISPLAY_ORDER.includes(k)),
   ];
 
+  const activeProvHint = normalizeSourceKey(analysis.outlookActiveProvider);
   const alternatives = [];
+  const allProviderRefs = [];
   for (const provKey of orderedKeys) {
     const rec = byProv[provKey];
-    const tp = toPosPrice(rec.targetPrice);
-    if (tp === null) continue;
+    const hTargets = normalizeHorizonTargetsMap(rec.horizonTargets);
+    // 僅以明確目標價或中期目標作為代表價，不可拿短期／長期參考價冒充中期價
+    const tp = toPosPrice(rec.targetPrice) ?? (hTargets?.medium?.price || null);
+    const hasAnyPrice = Boolean(tp !== null || hTargets);
     const pMeta = getMetaOrFallback(provKey);
     const recModelTag = String(rec.targetPriceModelTag || rec.modelTag || pMeta.label || '').trim();
-    const recBasis =
-      String(rec.targetPriceBasis || '').trim() || getDefaultTargetPriceBasis(provKey, recModelTag);
+    const rawRecBasis = String(rec.targetPriceBasis || '').trim();
+    const recBasis = rawRecBasis || (hasAnyPrice ? getDefaultTargetPriceBasis(provKey, recModelTag) : '');
+    const updatedAt = String(rec.updatedAt || '').trim();
+    const noTargetNotes = extractNoTargetNotes(rec.horizonTargets);
+    const stopLossPrice = toPosPrice(rec.stopLossPrice);
+
+    allProviderRefs.push({
+      provider: provKey,
+      icon: pMeta.icon,
+      shortLabel: pMeta.shortLabel,
+      label: pMeta.label,
+      badgeClass: pMeta.badgeClass,
+      modelTag: recModelTag,
+      targetPrice: tp,
+      targetPriceBasis: recBasis,
+      updatedAt,
+      horizonTargets: hTargets,
+      noTargetNotes,
+      hasAnyPrice,
+      stopLossPrice,
+      isLegacy: !hTargets && tp !== null,
+      isLocal: Boolean(pMeta.isLocal),
+      isAi: Boolean(pMeta.isAi),
+      isActive: false,
+      isSelectedProvider: provKey === activeProvHint,
+    });
+
+    if (!hasAnyPrice) continue;
     alternatives.push({
       provider: provKey,
       icon: pMeta.icon,
@@ -218,7 +318,9 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
       modelTag: recModelTag,
       targetPrice: tp,
       targetPriceBasis: recBasis,
-      updatedAt: String(rec.updatedAt || '').trim(),
+      updatedAt,
+      horizonTargets: hTargets,
+      isLegacy: !hTargets,
       isLocal: Boolean(pMeta.isLocal),
       isAi: Boolean(pMeta.isAi),
       isActive: false,
@@ -228,12 +330,79 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
   const hasLocalRef = alternatives.some((a) => a.isLocal);
   const hasAiRef = alternatives.some((a) => a.isAi);
   const hasBothLocalAndAi = hasLocalRef && hasAiRef;
+  const fallbackHorizons =
+    (activeProvHint && byProv[activeProvHint]?.horizons) || analysis.horizons || null;
+  const activeProvStopPrice = activeProvHint && byProv[activeProvHint] ? toPosPrice(byProv[activeProvHint].stopLossPrice) : null;
+  const activeStopLossMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+  const activeStopLossRef = activeProvStopPrice
+    ? {
+        price: activeProvStopPrice,
+        provider: activeProvHint,
+        icon: activeStopLossMeta.icon,
+        shortLabel: activeStopLossMeta.shortLabel,
+        label: activeStopLossMeta.label,
+      }
+    : null;
 
   if (targetPrice === null) {
+    const activeProvEntry = activeProvHint ? byProv[activeProvHint] || null : null;
+    const activeProvMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+    const activeProviderLabel = activeProvEntry
+      ? String(activeProvEntry.targetPriceModelTag || activeProvEntry.modelTag || activeProvMeta.label || activeProvHint).trim()
+      : '';
+    const rawActiveHT = activeProvEntry?.horizonTargets || analysis.horizonTargets || null;
+    const activeHorizonTargets = normalizeHorizonTargetsMap(rawActiveHT);
+    const activeHorizonDetails = buildHorizonDetails(rawActiveHT);
+    const noTargetNotes = extractNoTargetNotes(rawActiveHT);
+    const noTargetReason = String(analysis.targetPriceBasis || activeProvEntry?.targetPriceBasis || '').trim();
+
+    // 若呼叫端指定全域視角（如持股總表「看短／看長」）且目前作用中來源該期有正價，直接套用該期
+    if (horizonOverride && activeHorizonTargets && activeHorizonTargets[horizonOverride] && activeProvHint) {
+      const hMeta = HORIZON_META[horizonOverride];
+      for (const alt of alternatives) {
+        if (alt.provider === activeProvHint) alt.isActive = true;
+      }
+      for (const ref of allProviderRefs) {
+        if (ref.provider === activeProvHint) ref.isActive = true;
+      }
+      return {
+        targetPrice: activeHorizonTargets[horizonOverride].price,
+        fromNotes,
+        sourceKey: activeProvHint,
+        activeProviderKey: activeProvHint,
+        icon: activeProvMeta.icon,
+        shortLabel: activeProvMeta.shortLabel,
+        label: activeProvMeta.label,
+        badgeClass: activeProvMeta.badgeClass,
+        modelTag: activeProviderLabel || activeProvMeta.label,
+        basis: activeHorizonTargets[horizonOverride].basis || noTargetReason || getDefaultTargetPriceBasis(activeProvHint, activeProviderLabel),
+        updatedAt: String(activeProvEntry?.updatedAt || analysis.updatedAt || '').trim(),
+        horizonKey: horizonOverride,
+        horizonShort: hMeta.shortLabel,
+        horizonLabel: `${hMeta.label} · ${hMeta.range}`,
+        activeHorizonTargets,
+        activeHorizonDetails,
+        activeProviderLabel,
+        noTargetReason,
+        noTargetNotes,
+        horizons: fallbackHorizons,
+        isGlobalOverride: true,
+        isLocal: Boolean(activeProvMeta.isLocal),
+        isAi: Boolean(activeProvMeta.isAi),
+        hasLocalRef,
+        hasAiRef,
+        hasBothLocalAndAi,
+        alternatives,
+        allProviderRefs,
+        activeStopLossRef,
+      };
+    }
+
     return {
       targetPrice: null,
       fromNotes,
       sourceKey: '',
+      activeProviderKey: activeProvHint || '',
       icon: '',
       shortLabel: '',
       label: '',
@@ -241,12 +410,24 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
       modelTag: '',
       basis: '',
       updatedAt: String(analysis.updatedAt || '').trim(),
+      horizonKey: '',
+      horizonShort: '',
+      horizonLabel: '',
+      activeHorizonTargets,
+      activeHorizonDetails,
+      activeProviderLabel,
+      noTargetReason,
+      noTargetNotes,
+      horizons: fallbackHorizons,
+      isGlobalOverride: false,
       isLocal: false,
       isAi: false,
       hasLocalRef,
       hasAiRef,
       hasBothLocalAndAi,
       alternatives,
+      allProviderRefs,
+      activeStopLossRef,
     };
   }
 
@@ -271,19 +452,56 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
 
   const meta = getMetaOrFallback(sourceKey);
   const matchedEntry = !NON_PROVIDER_KEYS.has(sourceKey) ? byProv[sourceKey] || null : null;
-  const modelTag = String(
+  const rawActiveHTPos = matchedEntry?.horizonTargets || analysis.horizonTargets || null;
+  const activeHorizonTargets = normalizeHorizonTargetsMap(rawActiveHTPos);
+  const activeHorizonDetails = buildHorizonDetails(rawActiveHTPos);
+  const storedHorizon = ['short', 'medium', 'long', 'manual'].includes(analysis.targetPriceHorizon)
+    ? analysis.targetPriceHorizon
+    : (sourceKey === 'manual' ? 'manual' : (activeHorizonTargets ? 'medium' : 'legacy'));
+
+  let horizonKey = storedHorizon;
+  let modelTag = String(
     analysis.targetPriceModelTag || matchedEntry?.targetPriceModelTag || matchedEntry?.modelTag || meta.label || '',
   ).trim();
-  const basis =
+  let basis =
     String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || '').trim() ||
     getDefaultTargetPriceBasis(sourceKey, modelTag);
   const updatedAt = String(
     analysis.targetPriceUpdatedAt || matchedEntry?.updatedAt || analysis.updatedAt || '',
   ).trim();
 
+  let isGlobalOverride = false;
+  if (horizonOverride && activeHorizonTargets && activeHorizonTargets[horizonOverride]) {
+    targetPrice = activeHorizonTargets[horizonOverride].price;
+    basis = activeHorizonTargets[horizonOverride].basis || basis;
+    horizonKey = horizonOverride;
+    isGlobalOverride = true;
+  } else if (
+    !horizonOverride &&
+    activeHorizonTargets &&
+    ['short', 'medium', 'long'].includes(storedHorizon) &&
+    activeHorizonTargets[storedHorizon]
+  ) {
+    if (Math.abs(activeHorizonTargets[storedHorizon].price - targetPrice) < 1e-6) {
+      basis = activeHorizonTargets[storedHorizon].basis || basis;
+    }
+  }
+
+  const hMeta = HORIZON_META[horizonKey] || null;
+  const horizonShort = hMeta ? hMeta.shortLabel : (horizonKey === 'manual' ? '手' : '');
+  const horizonLabel = hMeta
+    ? `${hMeta.label} · ${hMeta.range}`
+    : (horizonKey === 'manual' ? '手動設定' : '舊快取 · 單一目標');
+  const horizons = matchedEntry?.horizons || fallbackHorizons || null;
+
   for (const alt of alternatives) {
-    if (alt.provider === sourceKey && Math.abs(alt.targetPrice - targetPrice) < 1e-6) {
+    if (alt.provider === sourceKey) {
       alt.isActive = true;
+    }
+  }
+  for (const ref of allProviderRefs) {
+    if (ref.provider === sourceKey) {
+      ref.isActive = true;
     }
   }
 
@@ -298,11 +516,20 @@ export function resolveTargetPriceMeta(stock, notesByCode) {
     modelTag,
     basis,
     updatedAt,
+    horizonKey,
+    horizonShort,
+    horizonLabel,
+    activeHorizonTargets,
+    activeHorizonDetails,
+    horizons,
+    isGlobalOverride,
     isLocal: Boolean(meta.isLocal),
     isAi: Boolean(meta.isAi),
     hasLocalRef,
     hasAiRef,
     hasBothLocalAndAi,
     alternatives,
+    allProviderRefs,
+    activeStopLossRef,
   };
 }

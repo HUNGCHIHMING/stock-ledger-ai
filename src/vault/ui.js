@@ -353,6 +353,61 @@ export function createVaultUi(state, hooks) {
     const recTxt = document.getElementById('twVaultRecoveryStatusText');
     if (!box) return;
 
+    const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
+    const demoNotice = document.getElementById('twVaultDemoLockNotice');
+    if (demoNotice) demoNotice.classList.toggle('hidden', !isDemo);
+    const demoDisableIds = [
+      'twVaultOldPwd', 'twVaultNewPwd1', 'twVaultNewPwd2',
+      'twVaultRecRegenPwd', 'twVaultRecVerifyInput',
+      'twVaultIdleSelect', 'twVaultBtnSaveIdle',
+      'twVaultBtnBindAutoBackup', 'twVaultBtnReauthAutoBackup',
+      'twVaultBtnSyncAutoBackupNow', 'twVaultBtnUnbindAutoBackup',
+      'twVaultRemindDays', 'twVaultRemindChanges',
+      'twVaultRemindDisabled', 'twVaultRemindDisableAck',
+      'twVaultBtnSaveBackupPrefs', 'twVaultBtnExportEnc',
+      'twVaultBtnIntegrityCheck',
+    ];
+    for (const id of demoDisableIds) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = isDemo;
+    }
+    ['twVaultFormChangePwd', 'twVaultFormRegenRecovery', 'twVaultFormVerifyRecovery'].forEach((formId) => {
+      const form = document.getElementById(formId);
+      if (!form) return;
+      form.querySelectorAll('button[type="submit"], input').forEach((ctrl) => {
+        ctrl.disabled = isDemo;
+      });
+    });
+
+    if (isDemo) {
+      if (mgrMeta) mgrMeta.textContent = '線上互動示範模式（純分頁記憶體，絕不寫入本機磁碟／localStorage／IndexedDB）';
+      box.innerHTML = `
+        <div class="vault-kpi-grid">
+          <div class="vault-kpi-cell">
+            <div class="vault-kpi-label">運作模式</div>
+            <div class="vault-kpi-value text-amber-300">公開示範環境</div>
+            <div class="vault-subtext text-slate-400">未啟用主密碼與 WebCrypto 加密</div>
+          </div>
+          <div class="vault-kpi-cell">
+            <div class="vault-kpi-label">儲存範圍</div>
+            <div class="vault-kpi-value text-sky-300">單分頁 sessionStorage</div>
+            <div class="vault-subtext text-slate-400">關閉分頁即自動清除</div>
+          </div>
+        </div>
+      `;
+      if (abBadge) {
+        abBadge.textContent = '示範模式已停用';
+        abBadge.className = 'text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300';
+      }
+      if (abStatus) abStatus.textContent = '線上示範環境不會要求檔案寫入權限，也不會寫入 localStorage 或 IndexedDB。';
+      if (reauthAbBtn) reauthAbBtn.classList.add('hidden');
+      if (syncNowBtn) syncNowBtn.classList.add('hidden');
+      if (unbindBtn) unbindBtn.classList.add('hidden');
+      if (recTxt) recTxt.textContent = '示範模式未啟用救援金鑰';
+      if (seedWarn) seedWarn.classList.add('hidden');
+      return;
+    }
+
     const hasDock = hasDockSettingsModal();
     const backupTabBtn = document.querySelector('#twVaultManagerModal [data-vault-tab="backup"]');
     if (backupTabBtn) backupTabBtn.textContent = hasDock ? '金庫狀態' : '狀態與備份';
@@ -604,7 +659,10 @@ export function createVaultUi(state, hooks) {
       return;
     }
     ensureVaultUiMounted();
-    loadMeta(state);
+    const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive());
+    if (!isDemo) {
+      loadMeta(state);
+    }
     refreshManagerStatusUi();
     setActiveManagerTab('backup');
     document.getElementById('twVaultChgPwdMsg').textContent = '';
@@ -620,7 +678,7 @@ export function createVaultUi(state, hooks) {
     pendingExportEncConfirm = false;
     document.getElementById('twVaultExportEncConfirmBar')?.classList.add('hidden');
     const integrityMsg = document.getElementById('twVaultIntegrityMsg');
-    if (integrityMsg) integrityMsg.textContent = '';
+    if (integrityMsg) integrityMsg.textContent = isDemo ? '線上示範模式不寫入加密密文，免執行完整性自檢。' : '';
     const verifyRecMsg = document.getElementById('twVaultRecVerifyMsg');
     if (verifyRecMsg) verifyRecMsg.textContent = '';
     const verifyRecInp = document.getElementById('twVaultRecVerifyInput');
@@ -628,7 +686,7 @@ export function createVaultUi(state, hooks) {
     resetPwdVisibility(mgrModal);
     mgrModal.classList.remove('hidden');
     startIdleCountdownTimer();
-    if (state.meta.autoBackupEnabled) {
+    if (!isDemo && state.meta.autoBackupEnabled) {
       probeAutoBackupPermissionQuietly(state).then(() => {
         if (!state.unlocked) return;
         refreshManagerStatusUi();
@@ -1086,6 +1144,7 @@ export function createVaultUi(state, hooks) {
     });
     document.getElementById('twVaultFormVerifyRecovery')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) return;
       const inp = document.getElementById('twVaultRecVerifyInput');
       const key = inp ? inp.value : '';
       setFeedbackMsg('twVaultRecVerifyMsg', '驗證中...', 'warn');
@@ -1214,6 +1273,7 @@ export function createVaultUi(state, hooks) {
     });
     document.getElementById('twVaultFormRegenRecovery').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) return;
       const pwdInp = document.getElementById('twVaultRecRegenPwd');
       const msgEl = document.getElementById('twVaultRecRegenMsg');
       const pwd = pwdInp.value;
@@ -1245,6 +1305,7 @@ export function createVaultUi(state, hooks) {
       }
     });
     document.getElementById('twVaultBtnSaveIdle').addEventListener('click', () => {
+      if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) return;
       const minutes = Math.max(1, parseInt(document.getElementById('twVaultIdleSelect').value, 10) || DEFAULT_IDLE_MINUTES);
       patchMeta(state, { idleMinutes: minutes });
       if (hooks.broadcastMetaSync) hooks.broadcastMetaSync();
@@ -1255,6 +1316,7 @@ export function createVaultUi(state, hooks) {
     });
     document.getElementById('twVaultFormChangePwd').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()) return;
       const msgEl = document.getElementById('twVaultChgPwdMsg');
       const oldPwd = document.getElementById('twVaultOldPwd').value;
       const new1 = document.getElementById('twVaultNewPwd1').value;
@@ -1484,6 +1546,9 @@ export function createVaultUi(state, hooks) {
             <button id="twVaultMgrClose" type="button" class="shrink-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">✕</button>
           </div>
           <div class="p-5 space-y-4">
+            <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button id="twVaultBtnLockNow" type="button" class="px-3.5 py-2.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold transition">🔒 立即上鎖金庫</button>
               <button id="twVaultBtnExportEnc" type="button" class="px-3.5 py-2.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 font-semibold transition">⬇ 匯出加密金庫 (.vault.enc)</button>
@@ -1534,7 +1599,10 @@ export function createVaultUi(state, hooks) {
               <details class="vault-details">
                 <summary>⚙️ 備份提醒條件與納入範圍</summary>
                 <div class="space-y-3">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label class="block vault-subtext text-slate-400 mb-1">未備份提醒天數</label>
                       <select id="twVaultRemindDays" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-200 text-sm">
@@ -1588,7 +1656,10 @@ export function createVaultUi(state, hooks) {
                   '<input id="twVaultOldPwd" type="password" placeholder="目前主密碼" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-100 text-sm" />',
                   'twVaultOldPwd',
                 )}
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   ${renderPwdFieldHtml(
                     '<input id="twVaultNewPwd1" type="password" placeholder="新主密碼（至少 8 碼）" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-100 text-sm" />',
                     'twVaultNewPwd1',

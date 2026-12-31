@@ -12,6 +12,7 @@ import {
   renderGroundingSourcesHtml,
   renderAiReportHtml,
   renderStructuredPlanHtml,
+  renderHorizonsStripHtml,
   buildMarketPrompt,
   diagnoseMarketLocal,
   runMarketAnalysis,
@@ -544,6 +545,8 @@ export function createMarketTabs({
           })
           .join('')}
       </div>
+
+      ${renderHorizonsStripHtml(d.horizons, { title: '短、中、長期大盤趨勢並列' })}
 
       <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-2">
         <div class="font-bold text-slate-200">具體盤勢與部位執行建議</div>

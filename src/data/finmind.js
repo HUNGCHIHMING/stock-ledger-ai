@@ -289,6 +289,16 @@ export async function fetchTextWithTimeout(url, ms = 12000, externalSignal = nul
   }
 }
 
+function redactTokenInText(text, token) {
+  let s = String(text ?? '');
+  if (token) {
+    s = s.split(token).join('[REDACTED]');
+    const enc = encodeURIComponent(token);
+    if (enc && enc !== token) s = s.split(enc).join('[REDACTED]');
+  }
+  return s.replace(/([?&]token=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+}
+
 export async function fetchFinMind(dataset, dataId, startDate, token, endDate = null, opts = {}) {
   let url = `https://api.finmindtrade.com/api/v4/data?dataset=${encodeURIComponent(dataset)}`;
   if (dataId) url += `&data_id=${encodeURIComponent(dataId)}`;
@@ -297,9 +307,19 @@ export async function fetchFinMind(dataset, dataId, startDate, token, endDate = 
   if (token) url += `&token=${encodeURIComponent(token)}`;
   const timeoutMs = Number(opts && opts.timeoutMs) || 14000;
   const signal = (opts && opts.signal) || null;
-  const json = JSON.parse(await fetchTextWithTimeout(url, timeoutMs, signal));
+  let rawText;
+  try {
+    rawText = await fetchTextWithTimeout(url, timeoutMs, signal);
+  } catch (err) {
+    const safeErr = new Error(redactTokenInText(err && err.message ? err.message : String(err), token));
+    if (err && err.httpStatus !== undefined) safeErr.httpStatus = err.httpStatus;
+    if (err && err.isRateLimit) safeErr.isRateLimit = true;
+    if (err && err.name === 'AbortError') safeErr.name = 'AbortError';
+    throw safeErr;
+  }
+  const json = JSON.parse(rawText);
   if (json && json.status && json.status !== 200) {
-    const msg = json.msg || `FinMind API 狀態 ${json.status}`;
+    const msg = redactTokenInText(json.msg || `FinMind API 狀態 ${json.status}`, token);
     const err = new Error(msg);
     err.httpStatus = json.status;
     if (isRateLimitSignal(json.status, msg)) err.isRateLimit = true;

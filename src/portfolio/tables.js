@@ -1,5 +1,6 @@
 import { escapeHtml } from '../shared/format.js';
-import { resolveStockAnalysis } from '../shared/target_price_meta.js';
+import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
+import { resolveStockAnalysis, resolveTargetPriceMeta } from '../shared/target_price_meta.js';
 import {
   lookupStockByCode,
   lookupStockByName,
@@ -10,6 +11,8 @@ import {
 import {
   todayLocalISO,
   calcTradeFees,
+  inferDefaultCategoryByCode,
+  isEtfCategory,
   estimateMarginRepayFifo,
   getCumulativeCapitalIn,
   calcAnnualStats,
@@ -26,6 +29,7 @@ import {
 export function createTablesManager(ctx) {
   let isSyncingSymbolInput = false;
   let editingLoanId = null;
+  let latestTargetFootStats = null;
 
   function renderCodeDatalist(prefix = '') {
     const dl = document.getElementById('stockDatalist');
@@ -142,23 +146,109 @@ export function createTablesManager(ctx) {
     });
 
     const tbody = document.getElementById('stockTableBody');
+    const tfoot = document.getElementById('stockTableFoot');
     if (rows.length === 0) {
       tbody.innerHTML = `<tr><td colspan="11" class="py-10 text-center text-slate-400">沒有符合條件的標的</td></tr>`;
+      if (tfoot) tfoot.innerHTML = '';
       return;
     }
+
+    const horizonOverride =
+      uiState.targetView && ['short', 'medium', 'long'].includes(uiState.targetView)
+        ? uiState.targetView
+        : null;
+
+    const footAgg = {
+      count: rows.length,
+      totalNetValue: 0,
+      totalCostBase: 0,
+      totalUnrealized: 0,
+      totalRealized: 0,
+      totalDividends: 0,
+      totalPnl: 0,
+      totalBuyCost: 0,
+      targetCount: 0,
+      reachedCount: 0,
+      weightedUpsideNum: 0,
+      weightedUpsideDen: 0,
+      weightedItems: [],
+    };
+
+    const renderMiniHorizonsLine = (horizons) => {
+      if (!horizons || typeof horizons !== 'object') return '';
+      const defs = [
+        { k: 'short', l: '短' },
+        { k: 'medium', l: '中' },
+        { k: 'long', l: '長' },
+      ];
+      const parts = [];
+      for (const d of defs) {
+        const it = horizons[d.k];
+        if (!it || typeof it !== 'object') continue;
+        const b = it.bias === 'bull' ? 'bull' : it.bias === 'bear' ? 'bear' : 'neutral';
+        const txt = b === 'bull' ? '偏多' : b === 'bear' ? '偏空' : '中性';
+        parts.push(`<span class="tp-horizon-dot-item"><span class="tp-horizon-dot is-${b}"></span><span>${d.l}${txt}</span></span>`);
+      }
+      if (!parts.length) return '';
+      return `<div class="tp-horizons-mini-row">${parts.join('<span class="tp-horizons-mini-sep">·</span>')}</div>`;
+    };
 
     tbody.innerHTML = rows
       .map((m) => {
         const st = stockMap.get(m.code) || {};
-        const { analysis: ana } = resolveStockAnalysis(st, notesByCode);
         const hasPos = m.hasPosition || m.shares > 0;
-        const tpMeta = m.targetPriceMeta || null;
+        const tpMeta = resolveTargetPriceMeta(st, notesByCode, { horizonOverride });
+        const effTarget = tpMeta.targetPrice;
+        let effProgressPct = m.targetProgressPct;
+        if (effTarget && m.currentPrice > 0) {
+          const base =
+            m.stopLossPrice && m.stopLossPrice < effTarget
+              ? m.stopLossPrice
+              : (m.avgCost > 0 && m.avgCost < effTarget ? m.avgCost : 0);
+          effProgressPct =
+            effTarget > base
+              ? Math.max(0, Math.min(120, ((m.currentPrice - base) / (effTarget - base)) * 100))
+              : (m.currentPrice >= effTarget ? 100 : 0);
+        }
+
+        // 累加表尾小計
+        if (hasPos) {
+          footAgg.totalNetValue += Number(m.marketValue) || 0;
+          footAgg.totalCostBase += Number(m.costBasis) || 0;
+          footAgg.totalUnrealized += Number(m.unrealizedPnl) || 0;
+        }
+        footAgg.totalRealized += Number(m.realizedPnl) || 0;
+        footAgg.totalDividends += Number(m.totalDividends) || 0;
+        footAgg.totalPnl += Number(m.totalPnl) || 0;
+        footAgg.totalBuyCost += Number(m.totalBuyCost) || 0;
+        if (effTarget && m.currentPrice > 0) {
+          footAgg.targetCount += 1;
+          if (m.currentPrice >= effTarget) footAgg.reachedCount += 1;
+          if (hasPos && m.marketValue > 0) {
+            const upside = (effTarget - m.currentPrice) / m.currentPrice;
+            const contrib = m.marketValue * upside;
+            footAgg.weightedUpsideNum += contrib;
+            footAgg.weightedUpsideDen += m.marketValue;
+            footAgg.weightedItems.push({
+              code: m.code,
+              name: m.name,
+              marketValue: m.marketValue,
+              currentPrice: m.currentPrice,
+              effTarget,
+              upside,
+              contrib,
+            });
+          }
+        }
+
         const tpOriginBtn =
-          m.targetPrice && tpMeta && tpMeta.sourceKey
-            ? `<button type="button" class="tp-origin-badge ${tpMeta.badgeClass}" data-target-origin-code="${escapeHtml(m.code)}" aria-label="查看 ${escapeHtml(m.code)} 目標價來源與算式">${tpMeta.icon} ${escapeHtml(tpMeta.shortLabel)}${tpMeta.hasBothLocalAndAi ? '·雙源' : (tpMeta.alternatives.length > 1 ? `·${tpMeta.alternatives.length}源` : '')}</button>`
+          effTarget && tpMeta && tpMeta.sourceKey
+            ? `<button type="button" class="tp-origin-badge ${tpMeta.badgeClass}" data-target-origin-code="${escapeHtml(m.code)}" aria-label="查看 ${escapeHtml(m.code)} 目標價來源與算式">${tpMeta.icon} ${escapeHtml(tpMeta.shortLabel)}</button>`
             : '';
+        const horizonLabel = tpMeta.horizonShort ? `(${escapeHtml(tpMeta.horizonShort)})` : '';
+        const upsidePct = effTarget && m.currentPrice > 0 ? ((effTarget - m.currentPrice) / m.currentPrice) * 100 : null;
         let alertBadge = '';
-        if (m.targetPrice && m.currentPrice >= m.targetPrice) {
+        if (effTarget && m.currentPrice >= effTarget) {
           alertBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded rise-bg border font-semibold">🎯 達目標價</span>`;
         } else if (m.stopLossPrice && m.shares > 0 && m.currentPrice <= m.stopLossPrice) {
           alertBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/40 font-semibold">⚠ 觸及停損</span>`;
@@ -180,12 +270,13 @@ export function createTablesManager(ctx) {
         }
 
         const progHtml =
-          (m.targetPrice && m.targetProgressPct !== null) || divBadge || maintBadge
-            ? `<div class="flex items-center flex-wrap gap-1.5 mb-1">
-                ${m.targetPrice && m.targetProgressPct !== null ? `<div class="flex-1 min-w-[60px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ${m.currentPrice >= m.targetPrice ? 'bg-rose-500' : 'bg-sky-500'}" style="width:${Math.min(100, Math.max(0, m.targetProgressPct)).toFixed(0)}%"></div></div><span class="text-[10px] tabular-nums text-slate-400">目標 ${fmtNum(m.targetPrice, 1)}</span>${tpOriginBtn}` : ''}
+          (effTarget && effProgressPct !== null) || divBadge || maintBadge
+            ? `<div class="flex items-center flex-wrap gap-1.5">
+                ${effTarget && effProgressPct !== null ? `<div class="flex-1 min-w-[52px] max-w-[72px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ${m.currentPrice >= effTarget ? 'bg-rose-500' : 'bg-sky-500'}" style="width:${Math.min(100, Math.max(0, effProgressPct)).toFixed(0)}%"></div></div><span class="text-[10px] tabular-nums text-slate-400${tpMeta.isGlobalOverride ? ' tp-horizon-override-lbl' : ''}">目標${horizonLabel} ${fmtNum(effTarget, 1)}</span>${tpOriginBtn}${upsidePct !== null && m.currentPrice < effTarget ? `<span class="text-[10px] tabular-nums ${pnlClass(upsidePct)}">${upsidePct >= 0 ? '+' : ''}${upsidePct.toFixed(1)}%</span>` : ''}` : ''}
                 ${maintBadge}${alertBadge}${divBadge}
               </div>`
             : '';
+        const miniHorizonsHtml = renderMiniHorizonsLine(tpMeta.horizons);
 
         const hasCreditPos = (m.marginShares || 0) > 0 || (m.shortShares || 0) > 0;
         const posBadgesHtml = hasCreditPos
@@ -195,8 +286,6 @@ export function createTablesManager(ctx) {
               ${(m.shortShares || 0) > 0 ? `<span class="pos-tag-short">券 -${fmtInt(m.shortShares)}</span>` : ''}
             </div>`
           : '';
-
-        const summaryPreview = escapeHtml((ana.outlook || ana.thesis || '').slice(0, 38)) + ((ana.outlook || ana.thesis || '').length > 38 ? '…' : '');
 
         return `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/45 cursor-pointer transition stock-row" data-code="${escapeHtml(m.code)}">
@@ -234,12 +323,59 @@ export function createTablesManager(ctx) {
           </td>
           <td class="py-2.5 px-2 text-right tabular-nums ${pnlClass(m.xirr)}">${fmtPct(m.xirr, 2)}</td>
           <td class="py-2.5 px-2 max-w-[260px]">
-            ${progHtml}
-            <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${summaryPreview || '尚無分析摘要'}</div>
+            ${progHtml || '<div class="text-[11px] text-slate-400">尚未設定目標價</div>'}
+            ${miniHorizonsHtml}
           </td>
         </tr>`;
       })
       .join('');
+
+    if (tfoot) {
+      const unrealPct = footAgg.totalCostBase > 0 ? footAgg.totalUnrealized / footAgg.totalCostBase : null;
+      const totalRoi = footAgg.totalBuyCost > 0 ? footAgg.totalPnl / footAgg.totalBuyCost : null;
+      const weightedUpside =
+        footAgg.weightedUpsideDen > 0 ? footAgg.weightedUpsideNum / footAgg.weightedUpsideDen : null;
+      const viewLabelMap = { short: '看短（1～3 月）', medium: '看中（2～4 季）', long: '看長（1～3 年+）' };
+      latestTargetFootStats = {
+        viewKey: horizonOverride || 'stock',
+        viewLabel: horizonOverride ? viewLabelMap[horizonOverride] : '各股設定',
+        count: footAgg.count,
+        targetCount: footAgg.targetCount,
+        reachedCount: footAgg.reachedCount,
+        weightedUpsideNum: footAgg.weightedUpsideNum,
+        weightedUpsideDen: footAgg.weightedUpsideDen,
+        weightedUpside,
+        items: footAgg.weightedItems.slice().sort((a, b) => b.marketValue - a.marketValue),
+      };
+      tfoot.innerHTML = `
+        <tr>
+          <td class="py-2.5 px-2 whitespace-nowrap font-semibold">小計（共 ${footAgg.count} 檔）</td>
+          <td class="py-2.5 px-2"></td>
+          <td class="py-2.5 px-2"></td>
+          <td class="py-2.5 px-2"></td>
+          <td class="py-2.5 px-2"></td>
+          <td class="py-2.5 px-2 text-right tabular-nums font-semibold whitespace-nowrap">$${fmtInt(footAgg.totalNetValue)}</td>
+          <td class="py-2.5 px-2 text-right tabular-nums font-semibold whitespace-nowrap ${pnlClass(footAgg.totalUnrealized)}">
+            <div>${fmtSigned(footAgg.totalUnrealized)}</div>
+            ${unrealPct !== null ? `<div class="text-[10px] font-normal">${fmtPct(unrealPct, 2)}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-2 text-right tabular-nums font-semibold whitespace-nowrap ${pnlClass(footAgg.totalRealized)}">
+            <div>${fmtSigned(footAgg.totalRealized)}</div>
+            ${footAgg.totalDividends > 0 ? `<div class="text-[10px] font-normal text-sky-400">息 $${fmtInt(footAgg.totalDividends)}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-2 text-right tabular-nums font-semibold whitespace-nowrap ${pnlClass(footAgg.totalPnl)}">
+            <div>${fmtSigned(footAgg.totalPnl)}</div>
+            ${totalRoi !== null ? `<div class="text-[10px] font-normal">${fmtPct(totalRoi, 2)}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-2 text-right tabular-nums text-slate-400">--</td>
+          <td class="py-2.5 px-2 whitespace-nowrap text-[11px]">
+            ${footAgg.targetCount > 0
+              ? `<span>達標 ${footAgg.reachedCount}/${footAgg.targetCount} 檔</span><span class="opacity-50 mx-1.5">｜</span><span class="text-slate-400">淨值加權空間</span> <span class="tabular-nums font-semibold ${pnlClass(weightedUpside)}">${weightedUpside !== null ? fmtPct(weightedUpside, 2) : '--'}</span> ${renderGuideBadgeHtml('stock-weighted-upside', '查看淨值加權空間實數算式')}`
+              : `<span class="text-slate-400">無目標價設定</span> ${renderGuideBadgeHtml('stock-weighted-upside', '查看淨值加權空間說明')}`}
+          </td>
+        </tr>
+      `;
+    }
 
     tbody.querySelectorAll('.stock-row').forEach((tr) => {
       tr.addEventListener('click', (e) => {
@@ -689,6 +825,9 @@ export function createTablesManager(ctx) {
 
   function recalcTxFormFields() {
     const type = document.getElementById('txType').value;
+    const code = (document.getElementById('txCode')?.value || '').trim().toUpperCase();
+    const name = (document.getElementById('txName')?.value || '').trim();
+    const date = (document.getElementById('txDate')?.value || '').trim();
     const category = document.getElementById('txCategory').value.trim() || '個股';
     const market = document.getElementById('txMarket').value || 'TWSE';
     const price = parseFloat(document.getElementById('txPrice').value) || 0;
@@ -710,6 +849,9 @@ export function createTablesManager(ctx) {
 
     const res = calcTradeFees({
       type,
+      code,
+      name,
+      date,
       price,
       shares,
       discount,
@@ -734,12 +876,18 @@ export function createTablesManager(ctx) {
     document.getElementById('txTax').value = res.tax.toFixed(2);
     document.getElementById('txNetCashflow').value = res.netCashflow.toFixed(2);
 
+    const taxHintEl = document.getElementById('txTaxRateHint');
+    if (taxHintEl) {
+      taxHintEl.textContent = res.taxRateReason || '';
+    }
+
     const hintEl = document.getElementById('txCreditCalcHint');
     if (hintEl) {
       if (type === '融資買進') {
         hintEl.textContent = `自動試算融資 $${ctx.fmtInt(res.marginLoan)} 元（自備款 $${ctx.fmtInt(Math.max(0, price * shares - res.marginLoan))} + 手續費 $${ctx.fmtInt(res.fee)}）`;
       } else if (type === '融資賣出') {
-        hintEl.textContent = `償還融資本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（利息依 FIFO 融資批次 × 動用天數÷365 試算，與 AVG／FIFO 成本法無關；指定沖銷批次請以券商對帳單為準，稅率固定 ${category === 'ETF' ? '0.1%' : '0.3%'}）`;
+        const rateLabel = res.taxRate === 0 ? '0%' : `${(res.taxRate * 100).toFixed(1)}%`;
+        hintEl.textContent = `償還融資本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（利息依 FIFO 融資批次 × 動用天數÷365 試算，與 AVG／FIFO 成本法無關；指定沖銷批次請以券商對帳單為準，稅率 ${rateLabel}）`;
       } else if (type === '現金償還') {
         hintEl.textContent = `現償本金 $${ctx.fmtInt(res.marginLoan)} + 利息 $${ctx.fmtInt(res.interest)}（利息依 FIFO 融資批次試算，與成本法無關；填股數則對應轉現股，股數為 0 且部分還款僅降融資負債）`;
       } else if (type === '融券賣出') {
@@ -844,6 +992,14 @@ export function createTablesManager(ctx) {
       ctx.updateSegmentedButtons();
       renderStockTable();
     });
+    document.querySelectorAll('.stock-target-view-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.targetView = btn.dataset.targetView || 'stock';
+        ctx.updateSegmentedButtons();
+        renderStockTable();
+      });
+    });
+
     document.getElementById('selectCategoryFilter').addEventListener('change', (e) => {
       uiState.categoryFilter = e.target.value;
       renderStockTable();
@@ -994,7 +1150,7 @@ export function createTablesManager(ctx) {
         return;
       }
       if (cleaned.startsWith('00')) {
-        document.getElementById('txCategory').value = 'ETF';
+        document.getElementById('txCategory').value = inferDefaultCategoryByCode(cleaned);
       }
       recalcTxFormFields();
     };
@@ -1087,7 +1243,7 @@ export function createTablesManager(ctx) {
             updatedAt: todayLocalISO(),
           },
           dividendInfo: {
-            frequency: category === 'ETF' ? '季配/半年配' : '年配',
+            frequency: isEtfCategory(category, code) ? '季配/半年配' : '年配',
             nextDividend: { exDate: null, payDate: null, cashDividend: null, stockDividend: 0, status: '待公告', note: '' },
             history: [],
             updatedAt: todayLocalISO(),
@@ -1117,6 +1273,9 @@ export function createTablesManager(ctx) {
 
       const autoRes = calcTradeFees({
         type,
+        code,
+        name: st.name,
+        date,
         price: safePrice,
         shares,
         discount,
@@ -1282,6 +1441,7 @@ export function createTablesManager(ctx) {
   return {
     populateStockDatalistAndCategoryFilter,
     renderStockTable,
+    getLatestTargetFootStats: () => latestTargetFootStats,
     renderDayTradeTab,
     renderLedgerTab,
     recalcTxFormFields,

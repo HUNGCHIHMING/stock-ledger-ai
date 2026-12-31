@@ -1,6 +1,6 @@
 import { todayLocalISO, fetchStockNews } from '../data/index.js';
 import { renderGuideBadgeHtml } from '../shared/guide_tour.js';
-import { resolveTargetPriceMeta } from '../shared/target_price_meta.js';
+import { resolveTargetPriceMeta, HORIZON_META, HORIZON_KEYS } from '../shared/target_price_meta.js';
 import {
   getEffectiveConfig,
   saveConfig,
@@ -11,6 +11,7 @@ import {
   renderShareLinkBadgeHtml,
   renderGroundingSourcesHtml,
   renderAiReportHtml,
+  renderHorizonsStripHtml,
   buildFinancialPrompt,
   diagnoseFinancials,
   diagnoseTechnicalLocal,
@@ -334,6 +335,7 @@ export function createStockTabs({
             <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-1">${lightBadge(res.volumePrice?.status, '量價面')}<div class="text-[11px] text-slate-400">${escapeHtml(res.volumePrice?.note || '--')}</div></div>
             <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-1">${lightBadge(res.chips?.status, '籌碼面')}<div class="text-[11px] text-slate-400">${escapeHtml(res.chips?.note || '--')}</div></div>
           </div>
+          ${renderHorizonsStripHtml(dec.horizons, { title: '短、中、長期趨勢並列' })}
           ${renderScoreBreakdownHtml(dec.breakdown, score, dec.methodology)}
           ${renderGroundingSourcesHtml(saved.sources, saved.searchQueries)}
           <p class="text-[11px] text-slate-500 pt-1">※ 僅供個人研究參考，不構成投資顧問建議</p>
@@ -766,35 +768,294 @@ export function createStockTabs({
         ? `現價距目標價空間：<span class="${pnlClass((tp - closePrice) / closePrice)} font-bold">${(((tp - closePrice) / closePrice) * 100 >= 0 ? '+' : '')}${(((tp - closePrice) / closePrice) * 100).toFixed(2)}%</span>`
         : '尚未設定目標價';
     const originBox = document.getElementById('noteTargetOriginBox');
-    if (originBox) {
-      const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
-      if (tpMeta.targetPrice || tpMeta.alternatives.length > 0) {
-        const activeHtml = tpMeta.targetPrice
-          ? `<div class="flex flex-wrap items-center gap-1.5">
-              <span class="tp-origin-badge ${tpMeta.badgeClass}">${tpMeta.icon} ${escapeHtml(tpMeta.label)}</span>
-              ${tpMeta.modelTag && tpMeta.modelTag !== tpMeta.label ? `<span class="text-[10px] text-slate-400">${escapeHtml(tpMeta.modelTag)}</span>` : ''}
-              ${tpMeta.updatedAt ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tpMeta.updatedAt)}</span>` : ''}
-            </div>
-            <div class="tp-origin-note-basis">${escapeHtml(tpMeta.basis)}</div>`
-          : `<div class="text-[10px] text-slate-400">目前未設定個人目標價（以下為既有快取參考價）：</div>`;
-        const altHtml =
-          tpMeta.alternatives.length > 1 || (tpMeta.alternatives.length === 1 && tpMeta.alternatives[0].provider !== tpMeta.sourceKey)
-            ? `<div class="tp-origin-note-alts">
-                <div class="tp-origin-note-alts-title">本機／AI 目標價對照（${tpMeta.hasBothLocalAndAi ? '本機與 AI 皆有紀錄' : `共 ${tpMeta.alternatives.length} 組`}）</div>
-                ${tpMeta.alternatives
-                  .map(
-                    (alt) => `<div class="tp-origin-note-alt-row">
-                      <span class="font-medium">${alt.icon} ${escapeHtml(alt.shortLabel)}</span>
-                      <span class="tabular-nums font-semibold">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="text-[10px] text-emerald-400">採用中</span>' : ''}</span>
-                    </div>
-                    <div class="tp-origin-note-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>`
-                  )
-                  .join('')}
-              </div>`
-            : '';
-        originBox.innerHTML = `${activeHtml}${altHtml}`;
-        originBox.classList.remove('hidden');
+    const quickBar = document.getElementById('noteHorizonQuickBar');
+    const outHorizonsBox = document.getElementById('outlookHorizonsBox');
+    const targetSourceBadge = document.getElementById('noteTargetSourceBadge');
+    const targetBasisToggle = document.getElementById('noteTargetBasisToggle');
+    const targetBasisPanel = document.getElementById('noteTargetBasisPanel');
+    const stopSourceBadge = document.getElementById('noteStopSourceBadge');
+    const stopQuickBar = document.getElementById('noteStopQuickBar');
+    const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
+
+    if (targetSourceBadge) {
+      if (tpMeta.targetPrice) {
+        const hSuffix = tpMeta.horizonShort ? `·${tpMeta.horizonShort}` : '';
+        targetSourceBadge.className = `tp-origin-badge ${tpMeta.badgeClass}`;
+        targetSourceBadge.textContent = `${tpMeta.icon} ${tpMeta.shortLabel}${hSuffix}`;
+      } else if (tpMeta.activeProviderLabel) {
+        targetSourceBadge.className = 'tp-compare-chip';
+        targetSourceBadge.textContent = '目前來源未設';
       } else {
+        targetSourceBadge.className = 'hidden';
+        targetSourceBadge.textContent = '';
+      }
+    }
+
+    const hTargets = tpMeta.activeHorizonTargets;
+    const activeProvKey = tpMeta.sourceKey || tpMeta.activeProviderKey || '';
+    const applyActiveHorizon = (hk) => {
+      const picked = hTargets?.[hk];
+      if (!picked || !(Number(picked.price) > 0)) return;
+      const freshAll = loadAllNotes();
+      const cur = freshAll[code] || {};
+      const byProv = cur.outlookByProvider && typeof cur.outlookByProvider === 'object' ? cur.outlookByProvider : {};
+      const provEntry = activeProvKey && byProv[activeProvKey] ? byProv[activeProvKey] : null;
+      freshAll[code] = {
+        ...cur,
+        targetPrice: picked.price,
+        targetPriceSource: activeProvKey || cur.targetPriceSource || '',
+        targetPriceModelTag: provEntry?.targetPriceModelTag || provEntry?.modelTag || cur.targetPriceModelTag || '',
+        targetPriceHorizon: hk,
+        targetPriceBasis: picked.basis || cur.targetPriceBasis || '',
+        targetPriceUpdatedAt: todayLocalISO(),
+        updatedAt: todayLocalISO(),
+      };
+      saveAllNotes(freshAll);
+      renderAnalysisTab();
+      showToast(`已套用「${HORIZON_META[hk].label}」目標價 $${fmtNum(picked.price, 1)}`, 'success');
+    };
+
+    if (quickBar) {
+      if (hTargets) {
+        quickBar.innerHTML = HORIZON_KEYS.map((hk) => {
+          const hm = HORIZON_META[hk];
+          const item = hTargets[hk];
+          if (item && Number(item.price) > 0) {
+            const active = Boolean(tpMeta.targetPrice) && tpMeta.horizonKey === hk;
+            const tipAttr = item.basis ? ` title="${escapeHtml(item.basis)}"` : '';
+            return `<button type="button" data-note-horizon="${hk}" class="note-horizon-pill${active ? ' is-active' : ''}"${tipAttr}>${hm.shortLabel} $${fmtNum(item.price, 1)}${active ? ' ✓' : ''}</button>`;
+          }
+          return `<span class="note-horizon-pill opacity-45 cursor-default">${hm.shortLabel} 未設</span>`;
+        }).join('');
+        quickBar.classList.remove('hidden');
+        quickBar.querySelectorAll('[data-note-horizon]').forEach((btn) => {
+          btn.addEventListener('click', () => applyActiveHorizon(btn.dataset.noteHorizon));
+        });
+      } else if (!tpMeta.targetPrice && tpMeta.activeProviderLabel) {
+        quickBar.innerHTML = `<span class="text-[11px] text-slate-400">目前來源三期均未設目標價（可手動輸入或展開下方對照切換）</span>`;
+        quickBar.classList.remove('hidden');
+      } else {
+        quickBar.innerHTML = '';
+        quickBar.classList.add('hidden');
+      }
+    }
+
+    if (targetBasisToggle && targetBasisPanel) {
+      const hDetails = Array.isArray(tpMeta.activeHorizonDetails) ? tpMeta.activeHorizonDetails : [];
+      const hasNoTargetNotes = Array.isArray(tpMeta.noTargetNotes) && tpMeta.noTargetNotes.length > 0;
+      const basisHtml = hDetails.length > 0
+        ? hDetails
+            .map((it) => {
+              const isAct = Boolean(tpMeta.targetPrice) && tpMeta.horizonKey === it.key;
+              const basisText = it.basis || (it.price ? '未附估算依據' : '未提供說明');
+              if (it.price && Number(it.price) > 0) {
+                return `<button type="button" class="tp-basis-row${isAct ? ' is-active' : ''}" data-basis-pick-h="${it.key}">
+                  <div class="tp-basis-row-head">
+                    <span class="tp-basis-row-tag">${escapeHtml(it.shortLabel)}：</span>
+                    <span class="tp-basis-row-price tabular-nums">$${fmtNum(it.price, 1)}${isAct ? ' ✓' : ''}</span>
+                  </div>
+                  <div class="tp-basis-row-text">${escapeHtml(basisText)}</div>
+                </button>`;
+              }
+              return `<div class="tp-basis-row is-disabled">
+                <div class="tp-basis-row-head">
+                  <span class="tp-basis-row-tag">${escapeHtml(it.shortLabel)}：</span>
+                  <span class="tp-basis-row-price text-slate-400">未設</span>
+                </div>
+                <div class="tp-basis-row-text">${escapeHtml(basisText)}</div>
+              </div>`;
+            })
+            .join('')
+        : (tpMeta.targetPrice
+            ? (tpMeta.basis ? `<div>${escapeHtml(tpMeta.basis)}</div>` : '')
+            : (hasNoTargetNotes
+                ? tpMeta.noTargetNotes
+                    .map((it) => `<div>• <strong class="text-slate-300">${escapeHtml(it.label)}：</strong>${escapeHtml(it.basis)}</div>`)
+                    .join('')
+                : (tpMeta.noTargetReason ? `<div>${escapeHtml(tpMeta.noTargetReason)}</div>` : '')));
+      if (basisHtml) {
+        const wasBasisOpen = !targetBasisPanel.classList.contains('hidden');
+        const labelBase = tpMeta.targetPrice || hDetails.some((d) => d.price > 0) ? 'ⓘ 估算依據' : 'ⓘ 未設原因';
+        const syncToggleText = (isOpen) => {
+          targetBasisToggle.textContent = `${labelBase} ${isOpen ? '▴' : '▾'}`;
+          targetBasisToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        };
+        syncToggleText(wasBasisOpen);
+        targetBasisToggle.classList.remove('hidden');
+        targetBasisPanel.innerHTML = basisHtml;
+        targetBasisPanel.classList.toggle('hidden', !wasBasisOpen);
+        targetBasisPanel.querySelectorAll('[data-basis-pick-h]').forEach((btn) => {
+          btn.addEventListener('click', () => applyActiveHorizon(btn.dataset.basisPickH));
+        });
+        targetBasisToggle.onclick = () => {
+          const nextOpen = targetBasisPanel.classList.contains('hidden');
+          targetBasisPanel.classList.toggle('hidden', !nextOpen);
+          syncToggleText(nextOpen);
+        };
+      } else {
+        targetBasisToggle.classList.add('hidden');
+        targetBasisToggle.setAttribute('aria-expanded', 'false');
+        targetBasisToggle.onclick = null;
+        targetBasisPanel.innerHTML = '';
+        targetBasisPanel.classList.add('hidden');
+      }
+    }
+
+    const stopRef = tpMeta.activeStopLossRef || null;
+    if (stopSourceBadge) {
+      if (stopRef && sl > 0 && Math.abs(sl - stopRef.price) < 1e-6) {
+        stopSourceBadge.className = 'tp-compare-chip is-emerald';
+        stopSourceBadge.textContent = `${stopRef.icon} ${stopRef.shortLabel} 建議`;
+      } else if (sl > 0) {
+        stopSourceBadge.className = 'tp-compare-chip';
+        stopSourceBadge.textContent = '已設定';
+      } else {
+        stopSourceBadge.className = 'hidden';
+        stopSourceBadge.textContent = '';
+      }
+    }
+
+    if (stopQuickBar) {
+      if (stopRef && stopRef.price > 0) {
+        const isApplied = sl > 0 && Math.abs(sl - stopRef.price) < 1e-6;
+        stopQuickBar.innerHTML = `<button type="button" id="btnApplySuggestedStop" class="note-horizon-pill${isApplied ? ' is-active' : ''}">${isApplied ? `建議防守 $${fmtNum(stopRef.price, 1)} ✓` : `套用 ${escapeHtml(stopRef.shortLabel)} 建議 $${fmtNum(stopRef.price, 1)}`}</button>`;
+        stopQuickBar.classList.remove('hidden');
+        const applyBtn = stopQuickBar.querySelector('#btnApplySuggestedStop');
+        if (applyBtn) {
+          applyBtn.addEventListener('click', () => {
+            const freshAll = loadAllNotes();
+            const cur = freshAll[code] || {};
+            freshAll[code] = {
+              ...cur,
+              stopLossPrice: stopRef.price,
+              updatedAt: todayLocalISO(),
+            };
+            saveAllNotes(freshAll);
+            renderAnalysisTab();
+            showToast(`已套用「${stopRef.shortLabel}」建議停損／觀察價 $${fmtNum(stopRef.price, 1)}`, 'success');
+          });
+        }
+      } else {
+        stopQuickBar.innerHTML = '';
+        stopQuickBar.classList.add('hidden');
+      }
+    }
+
+    if (outHorizonsBox) {
+      const hHtml = renderHorizonsStripHtml(tpMeta.horizons, { title: '基本面短、中、長期趨勢並列（唯讀檢視，不影響下方手寫筆記）' });
+      outHorizonsBox.innerHTML = hHtml;
+      outHorizonsBox.classList.toggle('hidden', !hHtml);
+    }
+
+    if (originBox) {
+      const refs = Array.isArray(tpMeta.allProviderRefs) ? tpMeta.allProviderRefs : [];
+      if (refs.length > 0) {
+        const wasOpen = Boolean(originBox.open);
+        const pricedCount = refs.filter((r) => r.hasAnyPrice).length;
+        const unpricedCount = refs.length - pricedCount;
+        const countText = `共 ${refs.length} 源：${pricedCount} 源有參考價${unpricedCount > 0 ? `、${unpricedCount} 源未設` : ''}`;
+        const rowsHtml = refs
+          .map((ref, idx) => {
+            const rightHtml = ref.horizonTargets
+              ? HORIZON_KEYS.map((hk) => {
+                  const hm = HORIZON_META[hk];
+                  const hItem = ref.horizonTargets[hk];
+                  if (hItem && Number(hItem.price) > 0) {
+                    const isCombo = ref.isActive && tpMeta.horizonKey === hk;
+                    const tipAttr = hItem.basis ? ` title="${escapeHtml(hItem.basis)}"` : '';
+                    return `<button type="button" data-alt-pick-prov="${escapeHtml(ref.provider)}" data-alt-pick-h="${hk}" class="note-horizon-pill${isCombo ? ' is-active' : ''}"${tipAttr}>${hm.shortLabel} $${fmtNum(hItem.price, 1)}${isCombo ? ' ✓' : ''}</button>`;
+                  }
+                  return `<span class="tp-compare-empty-pill">${hm.shortLabel} 未設</span>`;
+                }).join('')
+              : (ref.targetPrice
+                  ? `<button type="button" data-alt-pick-prov="${escapeHtml(ref.provider)}" data-alt-pick-h="legacy" class="note-horizon-pill${ref.isActive ? ' is-active' : ''}">單價 $${fmtNum(ref.targetPrice, 1)}${ref.isActive ? ' ✓' : ''}</button>`
+                  : `<span class="tp-compare-empty-pill">三期均未設</span>`);
+
+            const basisPieces = [];
+            if (Array.isArray(ref.noTargetNotes) && ref.noTargetNotes.length > 0) {
+              for (const n of ref.noTargetNotes) {
+                basisPieces.push(`<div>• <strong>${escapeHtml(n.label)}：</strong>${escapeHtml(n.basis)}</div>`);
+              }
+            } else if (ref.targetPriceBasis) {
+              basisPieces.push(`<div>${escapeHtml(ref.targetPriceBasis)}</div>`);
+            }
+            const hasBasis = basisPieces.length > 0;
+            const statusChips = [];
+            if (ref.isActive) statusChips.push('<span class="tp-compare-chip is-emerald">採用中</span>');
+            else if (ref.isSelectedProvider) statusChips.push('<span class="tp-compare-chip">目前檢視</span>');
+            if (ref.isLegacy) statusChips.push('<span class="tp-compare-chip is-amber">舊格式</span>');
+
+            const tsShort = ref.updatedAt ? ref.updatedAt.slice(5, 16) : '';
+            return `<div class="tp-compare-item">
+              <div class="tp-compare-row">
+                <div class="tp-compare-prov">
+                  <span class="font-medium">${ref.icon} ${escapeHtml(ref.shortLabel)}</span>
+                  ${statusChips.join('')}
+                  ${tsShort ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tsShort)}</span>` : ''}
+                </div>
+                <div class="tp-compare-pills">
+                  ${rightHtml}
+                  ${hasBasis ? `<button type="button" class="tp-compare-basis-btn" data-compare-basis-idx="${idx}" title="檢視此來源說明／估算依據" aria-expanded="false">ⓘ</button>` : ''}
+                </div>
+              </div>
+              ${hasBasis ? `<div class="hidden tp-compare-basis-drawer" data-compare-basis-panel="${idx}">${basisPieces.join('')}</div>` : ''}
+            </div>`;
+          })
+          .join('');
+
+        originBox.innerHTML = `<summary class="tp-compare-summary">📊 各家來源目標價對照（${escapeHtml(countText)}｜點此展開比較與切換）</summary>
+          <div class="tp-compare-list">${rowsHtml}</div>`;
+        originBox.open = wasOpen;
+        originBox.classList.remove('hidden');
+
+        originBox.querySelectorAll('[data-compare-basis-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = btn.dataset.compareBasisIdx;
+            const panel = originBox.querySelector(`[data-compare-basis-panel="${idx}"]`);
+            if (!panel) return;
+            const nextOpen = panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !nextOpen);
+            btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+            btn.classList.toggle('is-open', nextOpen);
+          });
+        });
+
+        originBox.querySelectorAll('[data-alt-pick-prov]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const pKey = btn.dataset.altPickProv;
+            const hk = btn.dataset.altPickH;
+            const targetRef = refs.find((r) => r.provider === pKey);
+            if (!targetRef) return;
+            const isLegacyPick = hk === 'legacy';
+            const picked = isLegacyPick
+              ? (targetRef.targetPrice ? { price: targetRef.targetPrice, basis: targetRef.targetPriceBasis } : null)
+              : targetRef.horizonTargets?.[hk];
+            if (!picked || !(Number(picked.price) > 0)) return;
+            const freshAll = loadAllNotes();
+            const cur = freshAll[code] || {};
+            const byProv = cur.outlookByProvider && typeof cur.outlookByProvider === 'object' ? cur.outlookByProvider : {};
+            const provEntry = byProv[pKey] || null;
+            freshAll[code] = {
+              ...cur,
+              targetPrice: Number(picked.price),
+              targetPriceSource: pKey,
+              targetPriceModelTag: provEntry?.targetPriceModelTag || provEntry?.modelTag || targetRef.modelTag || pKey,
+              targetPriceHorizon: isLegacyPick ? 'legacy' : hk,
+              targetPriceBasis: picked.basis || targetRef.targetPriceBasis || '',
+              targetPriceUpdatedAt: provEntry?.updatedAt || todayLocalISO(),
+              outlookActiveProvider: pKey,
+              horizons: provEntry?.horizons || cur.horizons || null,
+              horizonTargets: provEntry?.horizonTargets || cur.horizonTargets || null,
+              updatedAt: todayLocalISO(),
+            };
+            saveAllNotes(freshAll);
+            renderAnalysisTab();
+            const hLabel = isLegacyPick ? '單一目標價' : HORIZON_META[hk].label;
+            showToast(`已切換為 ${targetRef.shortLabel}「${hLabel}」$${fmtNum(picked.price, 1)}`, 'success');
+          });
+        });
+      } else {
+        originBox.open = false;
         originBox.innerHTML = '';
         originBox.classList.add('hidden');
       }
@@ -1794,6 +2055,7 @@ export function createStockTabs({
           targetPriceModelTag: '',
           targetPriceBasis: '',
           targetPriceUpdatedAt: '',
+          targetPriceHorizon: '',
         };
       } else if (prevTp === null || Math.abs(nextTp - prevTp) > 1e-6) {
         tpOriginFields = {
@@ -1801,6 +2063,7 @@ export function createStockTabs({
           targetPriceModelTag: '手動設定',
           targetPriceBasis: '由使用者於看盤頁「個人目標價」欄位手動輸入並儲存',
           targetPriceUpdatedAt: todayLocalISO(),
+          targetPriceHorizon: 'manual',
         };
       } else {
         tpOriginFields = {
@@ -1808,6 +2071,7 @@ export function createStockTabs({
           targetPriceModelTag: curNote.targetPriceModelTag || '',
           targetPriceBasis: curNote.targetPriceBasis || '',
           targetPriceUpdatedAt: curNote.targetPriceUpdatedAt || curNote.updatedAt || '',
+          targetPriceHorizon: curNote.targetPriceHorizon || '',
         };
       }
       notesAll[state.code] = {

@@ -64,7 +64,7 @@ export function createDrawerManager(ctx) {
     const m = latestSummary.stockMetrics.find((x) => x.code === code);
     if (!stock || !m) return;
 
-    const isEtf = String(stock.category || '').toUpperCase() === 'ETF' || String(stock.code || '').trim().toUpperCase().startsWith('00');
+    const isEtf = String(stock.category || '').toUpperCase().includes('ETF') || String(stock.code || '').trim().toUpperCase().startsWith('00');
     document.getElementById('drawerTitle').textContent = `${stock.code} ${stock.name}`;
     document.getElementById('drawerMarketBadge').textContent = stock.market;
     document.getElementById('drawerCategoryInput').value = stock.category;
@@ -195,7 +195,7 @@ export function createDrawerManager(ctx) {
     const { fmtInt, fmtNum, fmtSigned, pnlClass } = ctx;
     if (!stock.dividendInfo) {
       stock.dividendInfo = {
-        frequency: stock.category === 'ETF' ? '季配/半年配' : '年配',
+        frequency: String(stock.category || '').toUpperCase().includes('ETF') || String(stock.code || '').startsWith('00') ? '季配/半年配' : '年配',
         nextDividend: { exDate: null, payDate: null, cashDividend: null, stockDividend: 0, status: '待公告', note: '' },
         history: [],
         updatedAt: todayLocalISO(),

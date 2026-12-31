@@ -1,9 +1,9 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.1.1";
-  var APP_VERSION_NUM = "1.1.1";
-  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
+  var APP_VERSION = "v1.2.0";
+  var APP_VERSION_NUM = "1.2.0";
+  var APP_BUILD_DATE = "2026-12-31" ? "2026-12-31" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -97,7 +97,37 @@
   function showGlobalErrorBanner(message, detail = "") {
     mountErrorBanner(message, detail);
   }
+  var frameGuardInstalled = false;
+  function installFrameGuard() {
+    if (frameGuardInstalled || typeof globalThis.window === "undefined" || typeof document === "undefined") return;
+    let isFramed = false;
+    try {
+      isFramed = globalThis.window.top !== globalThis.window.self;
+    } catch (_) {
+      isFramed = true;
+    }
+    if (!isFramed) return;
+    frameGuardInstalled = true;
+    const mountGuard = () => {
+      if (!document.body || document.getElementById("twFrameGuardOverlay")) return;
+      const overlay = document.createElement("div");
+      overlay.id = "twFrameGuardOverlay";
+      overlay.className = "frame-guard-overlay";
+      overlay.setAttribute("role", "alertdialog");
+      overlay.setAttribute("aria-modal", "true");
+      const href = String(globalThis.location?.href || "");
+      const safeHref = /^https?:|^file:/i.test(href) ? href : "#";
+      overlay.innerHTML = `<div class="frame-guard-card"><div class="frame-guard-title">🛡 資安防護：禁止於外部框架內嵌執行</div><p class="frame-guard-desc">偵測到本頁面正被嵌入於 iframe 框架中。為避免點擊劫持（Clickjacking）風險，請於獨立分頁開啟使用。</p><a class="frame-guard-btn" href="${safeHref.replace(/"/g, "&quot;")}" target="_top" rel="noopener noreferrer">於獨立視窗開啟</a></div>`;
+      document.body.appendChild(overlay);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", mountGuard, { once: true });
+    } else {
+      mountGuard();
+    }
+  }
   function installGlobalErrorBanner() {
+    installFrameGuard();
     if (globalErrorInstalled || typeof globalThis.addEventListener !== "function") return;
     globalErrorInstalled = true;
     if (typeof document !== "undefined" && document.readyState === "loading") {

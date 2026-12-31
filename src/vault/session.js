@@ -355,6 +355,8 @@ export function installSessionIpcListener(state, hooks) {
 
   globalThis.addEventListener('message', (ev) => {
     try {
+      const demo = globalThis.TWStockDemo;
+      if (demo && typeof demo.isActive === 'function' && demo.isActive()) return;
       const ownOrigin = getOwnOrigin();
       if (!ev || !isAllowedIpcOrigin(ev.origin, ownOrigin)) return;
       const d = ev.data;

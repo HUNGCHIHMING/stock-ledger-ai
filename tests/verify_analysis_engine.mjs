@@ -2840,12 +2840,42 @@ try {
     assert.strictEqual(notesAfterLocal[testCode].targetPriceSource, 'local');
     assert.strictEqual(notesAfterLocal[testCode].targetPriceBasis, '新版算式 $1050');
 
-    // AI 回覆未提供目標價時，保留既有來源與算式
+    // AI 回覆明確給 suggestedTargetPrice: null（含不設目標價理由）時，不可沿用舊的 1050 目標價
     saveOutlookCacheEntry(
       testCode,
-      { thesis: 'ai_t', outlook: 'ai_o', catalysts: 'ai_c', risks: 'ai_r', suggestedTargetPrice: null },
+      {
+        thesis: 'ai_t',
+        outlook: 'ai_o',
+        catalysts: 'ai_c',
+        risks: 'ai_r',
+        suggestedTargetPrice: null,
+        horizonTargets: {
+          short: { price: null, basis: '籌碼未轉強' },
+          medium: { price: null, basis: '缺乏合理估值依據' },
+          long: { price: null, basis: '改以含息總報酬評估' },
+        },
+      },
       { modelTag: 'GEMINI · gemini-2.5-pro', updatedAt: '2026-12-30 10:00' },
       'gemini'
+    );
+    const notesClearedTp = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesClearedTp[testCode].targetPrice, null);
+    assert.strictEqual(notesClearedTp[testCode].targetPriceSource, '');
+    assert.strictEqual(notesClearedTp[testCode].targetPriceBasis, '缺乏合理估值依據');
+    assert.strictEqual(notesClearedTp[testCode].horizonTargets.short.basis, '籌碼未轉強');
+
+    // 切回 local 時原本的 1050 仍完好無缺
+    assert.strictEqual(setOutlookActiveProvider(testCode, 'local'), true);
+    const notesLocalRestored = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
+    assert.strictEqual(notesLocalRestored[testCode].targetPrice, 1050);
+    assert.strictEqual(notesLocalRestored[testCode].targetPriceSource, 'local');
+
+    // 純文字匯入（完全不含 suggestedTargetPrice 與 horizonTargets 鍵）時，保留既有頂層目標價
+    saveOutlookCacheEntry(
+      testCode,
+      { outlook: 'plain text web note' },
+      { modelTag: 'ChatGPT 網頁版（純文字匯入）', updatedAt: '2026-12-30 10:30' },
+      'chatgpt_web'
     );
     const notesKeepTp = JSON.parse(lsStore.get('tw_stock_analysis_notes_v1'));
     assert.strictEqual(notesKeepTp[testCode].targetPrice, 1050);
@@ -2868,6 +2898,20 @@ try {
     assert.strictEqual(notesSwitchedBack[testCode].targetPrice, 1050);
     assert.strictEqual(notesSwitchedBack[testCode].targetPriceSource, 'local');
     assert.strictEqual(notesSwitchedBack[testCode].targetPriceBasis, '新版算式 $1050');
+
+    // 短中長期 ETF 槓反優先判定驗證（00680L 元大美債20正2 不可被誤判為債券型）
+    const levOutlook = AI.diagnoseFundamentalLocal({
+      stockCode: '00680L',
+      stockName: '元大美債20正2',
+      industry: 'ETF',
+      isEtf: true,
+      closePrice: 10,
+      diag: { close: 10, pos52Pct: 50, bias20Pct: 1, bias60Pct: 2 },
+      instRows: [],
+    });
+    assert.ok(levOutlook.outlookObj.thesis.includes('槓桿／反向'), '00680L must be classified as leveraged ETF');
+    assert.ok(levOutlook.outlookObj.horizons && levOutlook.outlookObj.horizons.short && levOutlook.outlookObj.horizons.medium && levOutlook.outlookObj.horizons.long);
+    assert.ok(levOutlook.outlookObj.horizonTargets && levOutlook.outlookObj.horizonTargets.short && levOutlook.outlookObj.horizonTargets.medium && levOutlook.outlookObj.horizonTargets.long);
   }
 
   console.log('ALL ANALYSIS ENGINE ASSERTIONS PASSED (ESM): indicators, data/twse/news/bridge/market, AI config/models/providers/prompts/parser/renderer/local_diag + 4-layer funnel + Ollama + Chart alignment/KD 20-80/DIL/QA gating + Claude web + Auto local diag + History backfill/adj verified.');

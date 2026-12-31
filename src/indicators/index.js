@@ -8,6 +8,14 @@ import {
   calcAll,
 } from './indicators.js';
 import { calcQuickDiagnosis } from './quick_diag.js';
+import {
+  HORIZON_TIMEFRAMES,
+  rollupCandles,
+  normalizeBias,
+  normalizeHorizonsObject,
+  normalizeHorizonTargets,
+  calcMultiHorizonMetrics,
+} from './horizons.js';
 
 export {
   calcSMA,
@@ -18,6 +26,12 @@ export {
   calcRSI,
   calcAll,
   calcQuickDiagnosis,
+  HORIZON_TIMEFRAMES,
+  rollupCandles,
+  normalizeBias,
+  normalizeHorizonsObject,
+  normalizeHorizonTargets,
+  calcMultiHorizonMetrics,
 };
 
 export const Indicators = {
@@ -29,4 +43,10 @@ export const Indicators = {
   calcRSI,
   calcAll,
   calcQuickDiagnosis,
+  HORIZON_TIMEFRAMES,
+  rollupCandles,
+  normalizeBias,
+  normalizeHorizonsObject,
+  normalizeHorizonTargets,
+  calcMultiHorizonMetrics,
 };

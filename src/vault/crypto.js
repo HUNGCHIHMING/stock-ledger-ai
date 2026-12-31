@@ -12,6 +12,7 @@ const td = new TextDecoder();
 
 const MIN_KDF_ITER = 100000;
 const MAX_KDF_ITER = 2000000;
+const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 export function validateKdfIterations(iter) {
   const n = Number(iter);
@@ -22,9 +23,15 @@ export function validateKdfIterations(iter) {
 }
 
 function buildEnvelopeAad(env) {
-  const recTag = env.recovery && typeof env.recovery === 'object'
-    ? `${env.recovery.v || 1}:${env.recovery.salt || ''}:${env.recovery.hint || ''}`
-    : '';
+  const rec = env.recovery && typeof env.recovery === 'object' ? env.recovery : null;
+  let recTag = '';
+  if (rec) {
+    if (Number(env.v) >= 3) {
+      recTag = `${rec.v || 1}:${rec.iter || ''}:${rec.salt || ''}:${rec.iv || ''}:${rec.wk || ''}:${rec.hint || ''}`;
+    } else {
+      recTag = `${rec.v || 1}:${rec.salt || ''}:${rec.hint || ''}`;
+    }
+  }
   return te.encode(
     `${env.magic}|v=${env.v}|comp=${env.comp || 'none'}|kdf=${env.kdf || 'PBKDF2-SHA256'}|iter=${env.iter}|salt=${env.salt || ''}|rec=${recTag}`,
   );
@@ -76,10 +83,36 @@ export async function decompressBytes(u8, comp) {
     }
     const ds = new globalThis.DecompressionStream('gzip');
     const writer = ds.writable.getWriter();
-    writer.write(u8);
-    writer.close();
-    const buf = await new Response(ds.readable).arrayBuffer();
-    return new Uint8Array(buf);
+    const writePromise = writer.write(u8).catch(() => {});
+    const closePromise = writer.close().catch(() => {});
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_DECOMPRESSED_BYTES) {
+          try { await reader.cancel(); } catch (_) {}
+          throw new Error('解密後資料體積超過安全上限（64 MB），已中止載入');
+        }
+        chunks.push(value);
+      }
+    } finally {
+      try { await Promise.all([writePromise, closePromise]); } catch (_) {}
+    }
+    const out = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const ch of chunks) {
+      out.set(ch, offset);
+      offset += ch.byteLength;
+    }
+    return out;
+  }
+  if (u8 && u8.byteLength > MAX_DECOMPRESSED_BYTES) {
+    throw new Error('解密後資料體積超過安全上限（64 MB），已中止載入');
   }
   return u8;
 }
@@ -180,7 +213,7 @@ export async function encryptPayload(aesKey, obj, saltB64, iterations = KDF_ITER
   const { bytes: pt, comp } = await compressBytes(rawPt);
   const envMeta = {
     magic: VAULT_MAGIC,
-    v: 2,
+    v: 3,
     comp,
     kdf: 'PBKDF2-SHA256',
     iter,

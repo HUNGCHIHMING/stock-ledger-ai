@@ -63,7 +63,15 @@ function todayLocalISO() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+function redactToken(text, token) {
+  let out = String(text ?? '');
+  if (token) {
+    out = out.split(token).join('[REDACTED]');
+  }
+  return out.replace(/([?&]token=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+}
+
+async function fetchJsonWithTimeout(url, timeoutMs = 15000, extraHeaders = {}, secretToRedact = '') {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -72,10 +80,14 @@ async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
       headers: {
         'User-Agent': 'stock-ledger-ai-demo-builder/1.0',
         Accept: 'application/json',
+        ...extraHeaders,
       },
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return await resp.json();
+  } catch (err) {
+    const safeMsg = redactToken(err && err.message ? err.message : String(err), secretToRedact);
+    throw new Error(safeMsg);
   } finally {
     clearTimeout(timer);
   }
@@ -85,11 +97,11 @@ async function fetchFinMind(dataset, dataId, startDate, token = '') {
   const params = new URLSearchParams({ dataset });
   if (dataId) params.set('data_id', dataId);
   if (startDate) params.set('start_date', startDate);
-  if (token) params.set('token', token);
   const url = `https://api.finmindtrade.com/api/v4/data?${params.toString()}`;
-  const json = await fetchJsonWithTimeout(url, 18000);
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const json = await fetchJsonWithTimeout(url, 18000, headers, token);
   if (!json || (json.status !== 200 && json.msg !== 'success')) {
-    throw new Error(json?.msg || `FinMind ${dataset} status=${json?.status}`);
+    throw new Error(redactToken(json?.msg || `FinMind ${dataset} status=${json?.status}`, token));
   }
   return Array.isArray(json.data) ? json.data : [];
 }

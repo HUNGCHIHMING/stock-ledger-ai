@@ -28,9 +28,9 @@
   ]);
 
   // src/shared/version.js
-  var APP_VERSION = "v1.1.1";
-  var APP_VERSION_NUM = "1.1.1";
-  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
+  var APP_VERSION = "v1.2.0";
+  var APP_VERSION_NUM = "1.2.0";
+  var APP_BUILD_DATE = "2026-12-31" ? "2026-12-31" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -300,7 +300,37 @@
   function showGlobalErrorBanner(message, detail = "") {
     mountErrorBanner(message, detail);
   }
+  var frameGuardInstalled = false;
+  function installFrameGuard() {
+    if (frameGuardInstalled || typeof globalThis.window === "undefined" || typeof document === "undefined") return;
+    let isFramed = false;
+    try {
+      isFramed = globalThis.window.top !== globalThis.window.self;
+    } catch (_) {
+      isFramed = true;
+    }
+    if (!isFramed) return;
+    frameGuardInstalled = true;
+    const mountGuard = () => {
+      if (!document.body || document.getElementById("twFrameGuardOverlay")) return;
+      const overlay = document.createElement("div");
+      overlay.id = "twFrameGuardOverlay";
+      overlay.className = "frame-guard-overlay";
+      overlay.setAttribute("role", "alertdialog");
+      overlay.setAttribute("aria-modal", "true");
+      const href = String(globalThis.location?.href || "");
+      const safeHref = /^https?:|^file:/i.test(href) ? href : "#";
+      overlay.innerHTML = `<div class="frame-guard-card"><div class="frame-guard-title">🛡 資安防護：禁止於外部框架內嵌執行</div><p class="frame-guard-desc">偵測到本頁面正被嵌入於 iframe 框架中。為避免點擊劫持（Clickjacking）風險，請於獨立分頁開啟使用。</p><a class="frame-guard-btn" href="${safeHref.replace(/"/g, "&quot;")}" target="_top" rel="noopener noreferrer">於獨立視窗開啟</a></div>`;
+      document.body.appendChild(overlay);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", mountGuard, { once: true });
+    } else {
+      mountGuard();
+    }
+  }
   function installGlobalErrorBanner() {
+    installFrameGuard();
     if (globalErrorInstalled || typeof globalThis.addEventListener !== "function") return;
     globalErrorInstalled = true;
     if (typeof document !== "undefined" && document.readyState === "loading") {
@@ -347,6 +377,7 @@
   var td = new TextDecoder();
   var MIN_KDF_ITER = 1e5;
   var MAX_KDF_ITER = 2e6;
+  var MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
   function validateKdfIterations(iter) {
     const n = Number(iter);
     if (!Number.isInteger(n) || n < MIN_KDF_ITER || n > MAX_KDF_ITER) {
@@ -355,7 +386,15 @@
     return n;
   }
   function buildEnvelopeAad(env) {
-    const recTag = env.recovery && typeof env.recovery === "object" ? `${env.recovery.v || 1}:${env.recovery.salt || ""}:${env.recovery.hint || ""}` : "";
+    const rec = env.recovery && typeof env.recovery === "object" ? env.recovery : null;
+    let recTag = "";
+    if (rec) {
+      if (Number(env.v) >= 3) {
+        recTag = `${rec.v || 1}:${rec.iter || ""}:${rec.salt || ""}:${rec.iv || ""}:${rec.wk || ""}:${rec.hint || ""}`;
+      } else {
+        recTag = `${rec.v || 1}:${rec.salt || ""}:${rec.hint || ""}`;
+      }
+    }
     return te.encode(
       `${env.magic}|v=${env.v}|comp=${env.comp || "none"}|kdf=${env.kdf || "PBKDF2-SHA256"}|iter=${env.iter}|salt=${env.salt || ""}|rec=${recTag}`
     );
@@ -402,10 +441,44 @@
       }
       const ds = new globalThis.DecompressionStream("gzip");
       const writer = ds.writable.getWriter();
-      writer.write(u8);
-      writer.close();
-      const buf = await new Response(ds.readable).arrayBuffer();
-      return new Uint8Array(buf);
+      const writePromise = writer.write(u8).catch(() => {
+      });
+      const closePromise = writer.close().catch(() => {
+      });
+      const reader = ds.readable.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_DECOMPRESSED_BYTES) {
+            try {
+              await reader.cancel();
+            } catch (_) {
+            }
+            throw new Error("解密後資料體積超過安全上限（64 MB），已中止載入");
+          }
+          chunks.push(value);
+        }
+      } finally {
+        try {
+          await Promise.all([writePromise, closePromise]);
+        } catch (_) {
+        }
+      }
+      const out = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const ch of chunks) {
+        out.set(ch, offset);
+        offset += ch.byteLength;
+      }
+      return out;
+    }
+    if (u8 && u8.byteLength > MAX_DECOMPRESSED_BYTES) {
+      throw new Error("解密後資料體積超過安全上限（64 MB），已中止載入");
     }
     return u8;
   }
@@ -497,7 +570,7 @@
     const { bytes: pt, comp } = await compressBytes(rawPt);
     const envMeta = {
       magic: VAULT_MAGIC,
-      v: 2,
+      v: 3,
       comp,
       kdf: "PBKDF2-SHA256",
       iter,
@@ -606,7 +679,25 @@
       return null;
     }
   }
+  function isDemoMode() {
+    try {
+      const demo = globalThis.TWStockDemo;
+      return Boolean(demo && typeof demo.isActive === "function" && demo.isActive());
+    } catch (_) {
+      return false;
+    }
+  }
   function loadMeta(state2) {
+    if (isDemoMode()) {
+      state2.meta = normalizeMetaObj({
+        mode: "demo",
+        autoBackupEnabled: false,
+        autoBackupFileName: "",
+        remindDisabled: true,
+        dirtyCount: 0
+      });
+      return;
+    }
     const disk = readMetaFromStorage(state2.nsId);
     if (disk) {
       state2.meta = disk;
@@ -615,12 +706,24 @@
     }
   }
   function saveMeta(state2) {
+    if (isDemoMode()) return;
     try {
       globalThis.localStorage.setItem(lsKeyMeta(state2.nsId), JSON.stringify(state2.meta));
     } catch (_) {
     }
   }
   function patchMeta(state2, patchOrUpdater) {
+    if (isDemoMode()) {
+      state2.meta = normalizeMetaObj({
+        ...state2.meta,
+        mode: "demo",
+        autoBackupEnabled: false,
+        autoBackupFileName: "",
+        remindDisabled: true,
+        dirtyCount: 0
+      });
+      return state2.meta;
+    }
     const disk = readMetaFromStorage(state2.nsId);
     const base = disk ? normalizeMetaObj(disk, state2.meta) : normalizeMetaObj(state2.meta);
     const delta = typeof patchOrUpdater === "function" ? patchOrUpdater(base) || {} : patchOrUpdater || {};
@@ -660,6 +763,7 @@
     });
   }
   async function saveEnvelopeToIdb(nsId, env) {
+    if (isDemoMode()) return;
     const db = await openIdb(nsId);
     try {
       await new Promise((res, rej) => {
@@ -697,6 +801,7 @@
     }
   }
   async function clearEnvelopeInIdb(nsId) {
+    if (isDemoMode()) return;
     try {
       const db = await openIdb(nsId);
       try {
@@ -716,6 +821,7 @@
     }
   }
   async function saveIdbHandle(nsId, slot, handle) {
+    if (isDemoMode()) return;
     try {
       const db = await openIdb(nsId);
       try {
@@ -755,6 +861,7 @@
     }
   }
   async function clearIdbHandle(nsId, slot) {
+    if (isDemoMode()) return;
     try {
       const db = await openIdb(nsId);
       try {
@@ -807,6 +914,7 @@
     return state2.memEnvelope || null;
   }
   async function writeEnvelopeToDisk(state2, env, hooks2 = null) {
+    if (isDemoMode()) return "demo-session";
     state2.memEnvelope = env;
     const serialized = JSON.stringify(env);
     try {
@@ -1251,6 +1359,8 @@
     if (!state2.seenMetaSyncIds) state2.seenMetaSyncIds = /* @__PURE__ */ new Set();
     globalThis.addEventListener("message", (ev) => {
       try {
+        const demo = globalThis.TWStockDemo;
+        if (demo && typeof demo.isActive === "function" && demo.isActive()) return;
         const ownOrigin = getOwnOrigin();
         if (!ev || !isAllowedIpcOrigin(ev.origin, ownOrigin)) return;
         const d = ev.data;
@@ -1613,7 +1723,22 @@
     if (hooks2 && hooks2.emitMetaChange) hooks2.emitMetaChange();
     return reasonLabel;
   }
+  function isDemoMode2() {
+    try {
+      const demo = globalThis.TWStockDemo;
+      return Boolean(demo && typeof demo.isActive === "function" && demo.isActive());
+    } catch (_) {
+      return false;
+    }
+  }
   async function probeAutoBackupPermissionQuietly(state2) {
+    if (isDemoMode2()) {
+      state2.autoBackupNeedsPerm = false;
+      state2.autoBackupBannerRequested = false;
+      state2.permBannerSnoozed = false;
+      state2.autoBackupLastErr = "";
+      return false;
+    }
     if (!state2.meta.autoBackupEnabled) {
       state2.autoBackupNeedsPerm = false;
       state2.autoBackupBannerRequested = false;
@@ -1647,6 +1772,13 @@
     return false;
   }
   async function reauthAutoBackupPermission(state2, hooks2) {
+    if (isDemoMode2()) {
+      return {
+        ok: false,
+        missingHandle: true,
+        message: "線上示範模式不支援自動同步備份，請下載離線正式版後使用"
+      };
+    }
     if (!state2.meta.autoBackupEnabled) {
       return {
         ok: false,
@@ -1719,6 +1851,7 @@
     }
   }
   async function syncAutoBackupIfConfigured(state2, hooks2, env, opts = {}) {
+    if (isDemoMode2()) return false;
     const quiet = Boolean(opts && opts.quiet);
     const serialized = JSON.stringify(env);
     if (state2.meta.autoBackupEnabled) {
@@ -1775,6 +1908,9 @@
     return false;
   }
   async function bindAutoBackupFile(state2, hooks2, injectedHandle = null) {
+    if (isDemoMode2()) {
+      throw new Error("線上示範模式不支援綁定本機自動同步檔；下載離線正式版即可使用");
+    }
     let handle = injectedHandle;
     if (handle != null) {
       if (typeof globalThis.FileSystemFileHandle === "function" && !(handle instanceof globalThis.FileSystemFileHandle)) {
@@ -2077,6 +2213,68 @@
       const remChanges = document.getElementById("twVaultRemindChanges");
       const recTxt = document.getElementById("twVaultRecoveryStatusText");
       if (!box) return;
+      const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
+      const demoNotice = document.getElementById("twVaultDemoLockNotice");
+      if (demoNotice) demoNotice.classList.toggle("hidden", !isDemo);
+      const demoDisableIds = [
+        "twVaultOldPwd",
+        "twVaultNewPwd1",
+        "twVaultNewPwd2",
+        "twVaultRecRegenPwd",
+        "twVaultRecVerifyInput",
+        "twVaultIdleSelect",
+        "twVaultBtnSaveIdle",
+        "twVaultBtnBindAutoBackup",
+        "twVaultBtnReauthAutoBackup",
+        "twVaultBtnSyncAutoBackupNow",
+        "twVaultBtnUnbindAutoBackup",
+        "twVaultRemindDays",
+        "twVaultRemindChanges",
+        "twVaultRemindDisabled",
+        "twVaultRemindDisableAck",
+        "twVaultBtnSaveBackupPrefs",
+        "twVaultBtnExportEnc",
+        "twVaultBtnIntegrityCheck"
+      ];
+      for (const id of demoDisableIds) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = isDemo;
+      }
+      ["twVaultFormChangePwd", "twVaultFormRegenRecovery", "twVaultFormVerifyRecovery"].forEach((formId) => {
+        const form = document.getElementById(formId);
+        if (!form) return;
+        form.querySelectorAll('button[type="submit"], input').forEach((ctrl) => {
+          ctrl.disabled = isDemo;
+        });
+      });
+      if (isDemo) {
+        if (mgrMeta) mgrMeta.textContent = "線上互動示範模式（純分頁記憶體，絕不寫入本機磁碟／localStorage／IndexedDB）";
+        box.innerHTML = `
+        <div class="vault-kpi-grid">
+          <div class="vault-kpi-cell">
+            <div class="vault-kpi-label">運作模式</div>
+            <div class="vault-kpi-value text-amber-300">公開示範環境</div>
+            <div class="vault-subtext text-slate-400">未啟用主密碼與 WebCrypto 加密</div>
+          </div>
+          <div class="vault-kpi-cell">
+            <div class="vault-kpi-label">儲存範圍</div>
+            <div class="vault-kpi-value text-sky-300">單分頁 sessionStorage</div>
+            <div class="vault-subtext text-slate-400">關閉分頁即自動清除</div>
+          </div>
+        </div>
+      `;
+        if (abBadge) {
+          abBadge.textContent = "示範模式已停用";
+          abBadge.className = "text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300";
+        }
+        if (abStatus) abStatus.textContent = "線上示範環境不會要求檔案寫入權限，也不會寫入 localStorage 或 IndexedDB。";
+        if (reauthAbBtn) reauthAbBtn.classList.add("hidden");
+        if (syncNowBtn) syncNowBtn.classList.add("hidden");
+        if (unbindBtn) unbindBtn.classList.add("hidden");
+        if (recTxt) recTxt.textContent = "示範模式未啟用救援金鑰";
+        if (seedWarn) seedWarn.classList.add("hidden");
+        return;
+      }
       const hasDock = hasDockSettingsModal();
       const backupTabBtn = document.querySelector('#twVaultManagerModal [data-vault-tab="backup"]');
       if (backupTabBtn) backupTabBtn.textContent = hasDock ? "金庫狀態" : "狀態與備份";
@@ -2304,7 +2502,10 @@
         return;
       }
       ensureVaultUiMounted();
-      loadMeta(state2);
+      const isDemo = Boolean(globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
+      if (!isDemo) {
+        loadMeta(state2);
+      }
       refreshManagerStatusUi();
       setActiveManagerTab("backup");
       document.getElementById("twVaultChgPwdMsg").textContent = "";
@@ -2320,7 +2521,7 @@
       pendingExportEncConfirm = false;
       document.getElementById("twVaultExportEncConfirmBar")?.classList.add("hidden");
       const integrityMsg = document.getElementById("twVaultIntegrityMsg");
-      if (integrityMsg) integrityMsg.textContent = "";
+      if (integrityMsg) integrityMsg.textContent = isDemo ? "線上示範模式不寫入加密密文，免執行完整性自檢。" : "";
       const verifyRecMsg = document.getElementById("twVaultRecVerifyMsg");
       if (verifyRecMsg) verifyRecMsg.textContent = "";
       const verifyRecInp = document.getElementById("twVaultRecVerifyInput");
@@ -2328,7 +2529,7 @@
       resetPwdVisibility(mgrModal);
       mgrModal.classList.remove("hidden");
       startIdleCountdownTimer();
-      if (state2.meta.autoBackupEnabled) {
+      if (!isDemo && state2.meta.autoBackupEnabled) {
         probeAutoBackupPermissionQuietly(state2).then(() => {
           if (!state2.unlocked) return;
           refreshManagerStatusUi();
@@ -2766,6 +2967,7 @@
       });
       document.getElementById("twVaultFormVerifyRecovery")?.addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive()) return;
         const inp = document.getElementById("twVaultRecVerifyInput");
         const key = inp ? inp.value : "";
         setFeedbackMsg("twVaultRecVerifyMsg", "驗證中...", "warn");
@@ -2881,6 +3083,7 @@
       });
       document.getElementById("twVaultFormRegenRecovery").addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive()) return;
         const pwdInp = document.getElementById("twVaultRecRegenPwd");
         const msgEl = document.getElementById("twVaultRecRegenMsg");
         const pwd = pwdInp.value;
@@ -2915,6 +3118,7 @@
         }
       });
       document.getElementById("twVaultBtnSaveIdle").addEventListener("click", () => {
+        if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive()) return;
         const minutes = Math.max(1, parseInt(document.getElementById("twVaultIdleSelect").value, 10) || DEFAULT_IDLE_MINUTES);
         patchMeta(state2, { idleMinutes: minutes });
         if (hooks2.broadcastMetaSync) hooks2.broadcastMetaSync();
@@ -2925,6 +3129,7 @@
       });
       document.getElementById("twVaultFormChangePwd").addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive()) return;
         const msgEl = document.getElementById("twVaultChgPwdMsg");
         const oldPwd = document.getElementById("twVaultOldPwd").value;
         const new1 = document.getElementById("twVaultNewPwd1").value;
@@ -3161,6 +3366,9 @@
             <button id="twVaultMgrClose" type="button" class="shrink-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">✕</button>
           </div>
           <div class="p-5 space-y-4">
+            <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button id="twVaultBtnLockNow" type="button" class="px-3.5 py-2.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold transition">🔒 立即上鎖金庫</button>
               <button id="twVaultBtnExportEnc" type="button" class="px-3.5 py-2.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 font-semibold transition">⬇ 匯出加密金庫 (.vault.enc)</button>
@@ -3211,7 +3419,10 @@
               <details class="vault-details">
                 <summary>⚙️ 備份提醒條件與納入範圍</summary>
                 <div class="space-y-3">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label class="block vault-subtext text-slate-400 mb-1">未備份提醒天數</label>
                       <select id="twVaultRemindDays" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-200 text-sm">
@@ -3265,7 +3476,10 @@
         '<input id="twVaultOldPwd" type="password" placeholder="目前主密碼" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-100 text-sm" />',
         "twVaultOldPwd"
       )}
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div id="twVaultDemoLockNotice" class="hidden vault-note rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-amber-200">
+              ⚠ <strong>線上互動示範模式：</strong>此公開示範環境不會建立主密碼、不寫入 localStorage／IndexedDB／本機磁碟，已鎖定密碼變更、救援金鑰、加密備份與自動同步。<strong>切勿輸入你的個人真實密碼。</strong>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   ${renderPwdFieldHtml(
         '<input id="twVaultNewPwd1" type="password" placeholder="新主密碼（至少 8 碼）" class="w-full rounded-lg px-3 py-2 bg-slate-950 border border-slate-700 text-slate-100 text-sm" />',
         "twVaultNewPwd1"
@@ -3700,11 +3914,13 @@
     hooks.emitMetaChange();
   }
   async function handleRemoteMetaSync({ meta, syncId, source }) {
+    if (getDemoRuntime()) return;
     await ensureNamespace(state);
     await applySyncedMeta(meta);
     broadcastMetaSync(state, { syncId, excludeSource: source });
   }
   function bindStorageSyncListener() {
+    if (getDemoRuntime()) return;
     if (state.storageListenerBound || typeof globalThis.addEventListener !== "function") return;
     state.storageListenerBound = true;
     globalThis.addEventListener("storage", (ev) => {
@@ -3740,6 +3956,7 @@
     });
   }
   async function handleRemoteUnlock({ wrap, secretsWrap, syncId, source }) {
+    if (getDemoRuntime()) return false;
     await ensureNamespace(state);
     loadMeta(state);
     if (state.unlocked && state.sessKeyB64 && wrap && wrap.sk === state.sessKeyB64) {
@@ -4253,9 +4470,23 @@
     return { ok: true, filename };
   }
   function reauthAutoBackup() {
+    if (getDemoRuntime()) {
+      return Promise.resolve({
+        ok: false,
+        missingHandle: true,
+        message: "線上示範模式不支援自動同步備份"
+      });
+    }
     return reauthAutoBackupPermission(state, hooks);
   }
   async function syncAutoBackupNow() {
+    if (getDemoRuntime()) {
+      return {
+        ok: false,
+        autoBackupNeedsPerm: false,
+        message: "線上示範模式不支援自動同步備份"
+      };
+    }
     await flush();
     const autoBackupNeedsPerm = Boolean(state.autoBackupNeedsPerm);
     return {
@@ -4265,6 +4496,7 @@
     };
   }
   async function unbindAutoBackup() {
+    if (getDemoRuntime()) return { ok: false, message: "線上示範模式不支援此操作" };
     patchMeta(state, {
       autoBackupEnabled: false,
       autoBackupFileName: ""
@@ -4282,6 +4514,9 @@
     return { ok: true };
   }
   function saveBackupPrefs({ remindDays, remindChanges, remindDisabled, ackDisableWarn } = {}) {
+    if (getDemoRuntime()) {
+      return { remindDays: DEFAULT_REMIND_DAYS, remindChanges: DEFAULT_REMIND_CHANGES, remindDisabled: true };
+    }
     const hasDisabledArg = remindDisabled !== void 0;
     const nextDisabled = hasDisabledArg ? Boolean(remindDisabled) : Boolean(state.meta.remindDisabled);
     if (hasDisabledArg && nextDisabled && ackDisableWarn !== true) {

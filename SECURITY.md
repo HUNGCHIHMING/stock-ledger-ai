@@ -21,6 +21,10 @@
 1. **零後端與零遙測**
    - 本工具為純靜態 HTML，沒有自有後端伺服器、不植入任何分析追蹤碼或遙測回傳。
    - 所有敏感帳務、筆記與 API Key 皆在瀏覽器本機透過 WebCrypto（主密碼採 `PBKDF2-SHA256` 600,000 次迭代 + `AES-256-GCM`；緊急救援金鑰封裝採獨立 `PBKDF2-SHA256` 200,000 次迭代 + `AES-256-GCM` AAD 綁定）加密保存。
+   - **金庫信封 `v: 3` 完整認證**：主信封 AAD（`additionalData`）完整涵蓋 `recovery.iter`、`recovery.salt`、`recovery.iv`、`recovery.wk` 與 `recovery.hint`，避免救援金鑰密文遭靜默竄改（向下相容讀取既有 `v: 1` / `v: 2` 舊信封）。
+   - **解壓縮防 OOM 上限**：Gzip 解壓採 Stream Reader 逐塊累計位元組並限制上限 `64 MB`，防範異常高壓縮比備份檔耗盡分頁記憶體。
+   - **匯出與外部 Token 遮罩**：CSV 匯出公式注入防禦涵蓋前導 `\n` 與 `|`；FinMind 錯誤訊息自動遮罩 Token，建置期 Node 抓取腳本改用 `Authorization: Bearer` Header 傳送。
+   - **Clickjacking 防護**：啟動時檢測 `window.top !== window.self`，若遭外部 iframe 內嵌則顯示阻擋遮罩。
 
 2. **Session 解鎖態與 `sessionStorage`（1B 決策揭露）**
    - `sessionOnlyKeys`（如記憶體級解鎖態金鑰）僅存放於當前分頁 JS 記憶體。
@@ -42,4 +46,6 @@
 
 6. **線上互動示範版（GitHub Pages）安全隔離**
    - 線上示範版由 `build_demo_site.mjs` 獨立輸出至 `dist/demo-site/`，與正式離線 Release ZIP 完全分離。
-   - 示範版僅使用純前端模擬金庫與公開／模擬示範資料，且強制鎖定所有 AI API Key 與 FinMind Token 輸入、模型載入與連線測試，避免訪客誤填真實金鑰。
+   - 建置期強制將所有 Demo HTML 頁面的 CSP 收斂為 `connect-src 'none'`（零外連，含阻擋 loopback `127.0.0.1:11434` 與雲端 API），並於 `<html>` 標記 `data-demo="1"` 使主題初始化改讀 `sessionStorage`。
+   - 示範版僅使用純分頁 `sessionStorage` 模擬金庫與公開／模擬示範資料，強制鎖定 API Key / FinMind Token 輸入、金庫管理密碼變更／救援金鑰／自動同步、`.vault.enc` 備份還原，並停用跨視窗 IPC，避免訪客誤寫 `localStorage`/`IndexedDB` 或誤填真實密碼／帳務。
+   - 部署與 CI GitHub Actions 工作流程（`.github/workflows/pages.yml`、`ci.yml`）均將第三方 Action 釘選為完整 40 碼 Commit SHA。

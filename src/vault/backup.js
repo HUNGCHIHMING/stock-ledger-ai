@@ -75,7 +75,23 @@ export function markBackupCompleted(state, hooks, reasonLabel = '') {
   return reasonLabel;
 }
 
+function isDemoMode() {
+  try {
+    const demo = globalThis.TWStockDemo;
+    return Boolean(demo && typeof demo.isActive === 'function' && demo.isActive());
+  } catch (_) {
+    return false;
+  }
+}
+
 export async function probeAutoBackupPermissionQuietly(state) {
+  if (isDemoMode()) {
+    state.autoBackupNeedsPerm = false;
+    state.autoBackupBannerRequested = false;
+    state.permBannerSnoozed = false;
+    state.autoBackupLastErr = '';
+    return false;
+  }
   if (!state.meta.autoBackupEnabled) {
     state.autoBackupNeedsPerm = false;
     state.autoBackupBannerRequested = false;
@@ -113,6 +129,13 @@ export async function probeAutoBackupPermissionQuietly(state) {
 }
 
 export async function reauthAutoBackupPermission(state, hooks) {
+  if (isDemoMode()) {
+    return {
+      ok: false,
+      missingHandle: true,
+      message: '線上示範模式不支援自動同步備份，請下載離線正式版後使用',
+    };
+  }
   if (!state.meta.autoBackupEnabled) {
     return {
       ok: false,
@@ -189,6 +212,7 @@ export async function reauthAutoBackupPermission(state, hooks) {
 }
 
 export async function syncAutoBackupIfConfigured(state, hooks, env, opts = {}) {
+  if (isDemoMode()) return false;
   const quiet = Boolean(opts && opts.quiet);
   const serialized = JSON.stringify(env);
   if (state.meta.autoBackupEnabled) {
@@ -249,6 +273,9 @@ export async function syncAutoBackupIfConfigured(state, hooks, env, opts = {}) {
 }
 
 export async function bindAutoBackupFile(state, hooks, injectedHandle = null) {
+  if (isDemoMode()) {
+    throw new Error('線上示範模式不支援綁定本機自動同步檔；下載離線正式版即可使用');
+  }
   let handle = injectedHandle;
   if (handle != null) {
     if (

@@ -1,11 +1,10 @@
 import { escapeHtml, todayLocalISO } from '../shared/format.js';
 import { lookupStockByCode, lookupStockByName } from '../shared/tw_stocks_dict.js';
+import { isEtfCategory } from './engine.js';
 
 export function isEtfHoldingItem(item) {
   if (!item) return false;
-  const cat = String(item.category || '').trim().toUpperCase();
-  const code = String(item.code || '').trim().toUpperCase();
-  return cat === 'ETF' || code.startsWith('00');
+  return isEtfCategory(item.category, item.code);
 }
 
 function normalizeHoldingRow(row) {

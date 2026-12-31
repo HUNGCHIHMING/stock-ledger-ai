@@ -1,6 +1,6 @@
 import { todayLocalISO } from '../shared/format.js';
 import { isEtfSymbol } from '../data/finmind.js';
-import { calcAll, calcQuickDiagnosis } from '../indicators/index.js';
+import { calcAll, calcQuickDiagnosis, calcMultiHorizonMetrics } from '../indicators/index.js';
 
 function getTwTickSize(v, opts = {}) {
   if (!Number.isFinite(v) || v <= 0) return 0.01;
@@ -602,8 +602,22 @@ export function diagnoseFinancials(code, name, closePrice, holding, finRows, rev
   else sec3.push('- 目前未偵測到顯著三率惡化或連續營收年減警訊，後續持續追蹤月營收年增續航力與法說展望。');
   sections.push(sec3.join('\n'));
 
-  // 4. 估值水位與持股建議
-  const sec4 = ['### 4. 基本面估值水位與持股操作建議'];
+  // 4. 短、中、長期基本面趨勢判讀
+  const shortBias = fp.all3PosYoy || (fp.rLast && fp.rLast.yoyPct > 10) ? '偏多' : fp.all3NegYoy || (fp.rLast && fp.rLast.yoyPct < -10) ? '偏空' : '中性';
+  const medBias = fp.gmYoy !== null && fp.omYoy !== null && fp.gmYoy > 0 && fp.omYoy > 0 ? '偏多' : fp.gmYoy !== null && fp.gmYoy <= -3 ? '偏空' : '中性';
+  const longBias = fp.grade === 'A' || fp.grade === 'B+' || fp.grade === 'B' ? '偏多' : fp.grade === 'D' ? '偏空' : '中性';
+  const sec4H = [
+    '### 4. 短、中、長期基本面趨勢判讀',
+    '| 週期 | 評估 | 核心觀察重點 |',
+    '| --- | --- | --- |',
+    `| 短期（1~3 個月） | **${shortBias}** | ${fp.rLast ? `最新月營收 YoY ${fmtPctSigned(fp.rLast.yoyPct)} / MoM ${fmtPctSigned(fp.rLast.momPct)}${fp.all3PosYoy ? '（連3月正年增）' : fp.all3NegYoy ? '（連3月年減）' : ''}` : '尚無月營收資料'} |`,
+    `| 中期（2~4 季） | **${medBias}** | ${fp.q0 ? `毛利率 ${fmtNumSafe(fp.q0.grossMargin, 2)}% / 營益率 ${fmtNumSafe(fp.q0.operatingMargin, 2)}% / EPS ${fmtNumSafe(fp.q0.eps, 2)} 元` : '尚無季度財報資料'} |`,
+    `| 長期（1~3 年+） | **${longBias}** | 綜合體質評級 **${fp.grade}（${fp.gradeLabel}）**${fp.pe !== null ? `，P/E ${fp.pe.toFixed(1)}x` : ''}，追蹤長線護城河與獲利延續性 |`,
+  ];
+  sections.push(sec4H.join('\n'));
+
+  // 5. 估值水位與持股建議
+  const sec4 = ['### 5. 基本面估值水位與持股操作建議'];
   if (fp.pe !== null) {
     let valDesc = '合理估值區間';
     if (fp.peg !== null) {
@@ -1274,6 +1288,7 @@ export function diagnoseTechnicalLocal(ctx) {
   }
 
   const tfNote = hasValidDailyOverride ? `（目前檢視 ${tf} K，快診基準已自動對齊日線以避免稀釋法人佔量比）` : '';
+  const multiH = calcMultiHorizonMetrics(baseCandles, baseInd, instRows, { kind: 'tech' });
 
   return {
     decision: {
@@ -1285,6 +1300,7 @@ export function diagnoseTechnicalLocal(ctx) {
         volumePrice: { status: vpStatus, note: vpParts.join('；') || '量價表現溫和' },
         chips: { status: chipStatus, note: chipParts.join('；') || '籌碼面中性' },
       },
+      horizons: multiH.horizons,
       plan: {
         pullbackLow,
         pullbackHigh,
@@ -1308,8 +1324,9 @@ export function diagnoseTechnicalLocal(ctx) {
 
 function detectEtfSubtype(code, name, industry) {
   const txt = `${code || ''} ${name || ''} ${industry || ''}`;
-  if (/債|美債|公債|投資級|非投等|B$/i.test(txt)) return 'bond';
-  if (/正2|反1|槓桿|反向|L$|R$/i.test(txt)) return 'leveraged';
+  // 優先排除槓桿／反向（避免 00680L 元大美債20正2 被債券關鍵字誤判）
+  if (/正\s*2|反\s*1|槓桿|反向|\b00\d{3,4}[LR]\b/i.test(txt)) return 'leveraged';
+  if (/債|美債|公債|投資級|非投等|\b00\d{3,4}[BD]\b/i.test(txt)) return 'bond';
   if (/高股息|高息|優息|填息|息利/.test(txt)) return 'dividend';
   return 'equity';
 }
@@ -1376,6 +1393,12 @@ export function diagnoseFundamentalLocal(ctx) {
             ? '屬槓桿／反向型交易工具 ETF，具複利耗損特性，僅適合短線波段操作、不宜長期抱單。'
             : '適合作為追蹤一籃子指數／主題之波段或定期配置標的。';
 
+    const etfShortTarget = close > 0 ? roundTwPrice(close * (1 + (upMult - 1) * 0.55), tickOpts) : null;
+    const etfLongTarget = close > 0 ? roundTwPrice(close * (1 + (upMult + posAdj - 1) * 1.65), tickOpts) : null;
+    const etfShortBias = diag?.bias20Pct !== null && diag?.bias20Pct > 0.5 ? 'bull' : diag?.bias20Pct !== null && diag?.bias20Pct < -2 ? 'bear' : 'neutral';
+    const etfMedBias = diag?.bias60Pct !== null && diag?.bias60Pct > 0 ? 'bull' : diag?.bias60Pct !== null && diag?.bias60Pct < -3 ? 'bear' : 'neutral';
+    const etfLongBias = sub === 'leveraged' ? 'neutral' : 'bull';
+
     return {
       outlookObj: {
         thesis: `【本機資料彙整】${stockCode} ${stockName} 屬「${industry || 'ETF'}」商品，現價 ${close || '--'} 元，52 週位階位於 ${posStr}。${subThesis}（實際選股規則與內扣費用請點上方「證交所 ETF e添富」與「MoneyDJ ETF」核對）。`,
@@ -1387,6 +1410,16 @@ export function diagnoseFundamentalLocal(ctx) {
         suggestedTargetPrice: sugTarget,
         suggestedStopLoss: sugStop,
         targetPriceBasis,
+        horizons: {
+          short: { bias: etfShortBias, timeframe: '1~3個月', summary: `20MA 乖離 ${b20Str}，${instTxt}`, keyLevel: etfShortTarget ? `短目標 $${etfShortTarget}` : '--' },
+          medium: { bias: etfMedBias, timeframe: '2~4季', summary: `60MA 乖離 ${b60Str}，52週位階 ${posStr}`, keyLevel: sugTarget ? `中目標 $${sugTarget}` : '--' },
+          long: { bias: etfLongBias, timeframe: '1~3年+', summary: sub === 'bond' ? '著眼票息收益與利率循環配置價值' : sub === 'leveraged' ? '槓反具複利耗損，僅建議短線交易' : '著眼長期指數成長與配息再投入', keyLevel: etfLongTarget ? `長目標 $${etfLongTarget}` : '--' },
+        },
+        horizonTargets: sugTarget !== null ? {
+          short: { price: etfShortTarget, basis: `${subLabel}短期(1~3個月)動能推算（${upMult.toFixed(2)}x 增幅之 55%）→ $${etfShortTarget}` },
+          medium: { price: sugTarget, basis: targetPriceBasis },
+          long: { price: etfLongTarget, basis: `${subLabel}長期(1~3年+)配置推算（中線增幅 1.65x）→ $${etfLongTarget}` },
+        } : null,
       },
       modelTag: '本機資料彙整（免 Key）',
       updatedAt: todayLocalISO(),
@@ -1481,6 +1514,12 @@ export function diagnoseFundamentalLocal(ctx) {
       : '3. 追蹤虧轉盈或新產品放量帶來的評價修復機會。',
   ];
 
+  const shortTarget = close > 0 && sugTarget ? roundTwPrice(close + (sugTarget - close) * 0.55, tickOpts) : null;
+  const longTarget = close > 0 && sugTarget ? roundTwPrice(close + (sugTarget - close) * 1.7, tickOpts) : null;
+  const shortBias = fp.all3PosYoy || (instTotal !== null && instTotal > 0 && diag?.bias20Pct >= 0) ? 'bull' : fp.all3NegYoy || (diag?.bias20Pct < -4) ? 'bear' : 'neutral';
+  const medBias = fp.gmYoy !== null && fp.omYoy !== null && fp.gmYoy > 0 && fp.omYoy > 0 ? 'bull' : fp.gmYoy !== null && fp.gmYoy <= -3 ? 'bear' : 'neutral';
+  const longBias = fp.grade === 'A' || fp.grade === 'B+' || fp.grade === 'B' ? 'bull' : fp.grade === 'D' ? 'bear' : 'neutral';
+
   return {
     outlookObj: {
       thesis: `【本機資料彙整】${stockCode} ${stockName}（產業：${industry || '未分類'}｜體質評級：${fp.grade} ${fp.gradeLabel}），現價 ${close || '--'} 元、52 週位階 ${posStr}。\n• 營運現況：${revLine}。\n• 獲利與估值：${qLine}。`,
@@ -1490,6 +1529,16 @@ export function diagnoseFundamentalLocal(ctx) {
       suggestedTargetPrice: sugTarget,
       suggestedStopLoss: sugStop,
       targetPriceBasis,
+      horizons: {
+        short: { bias: shortBias, timeframe: '1~3個月', summary: revLine, keyLevel: shortTarget ? `短目標 $${shortTarget}` : '--' },
+        medium: { bias: medBias, timeframe: '2~4季', summary: `體質評級 ${fp.grade}（${fp.gradeLabel}），${qLine}`, keyLevel: sugTarget ? `中目標 $${sugTarget}` : '--' },
+        long: { bias: longBias, timeframe: '1~3年+', summary: tierOutlook.slice(0, 60), keyLevel: longTarget ? `長目標 $${longTarget}` : '--' },
+      },
+      horizonTargets: sugTarget !== null ? {
+        short: { price: shortTarget, basis: `基準現價 $${close}｜短期(1~3個月)動能推算（中期漲幅之 55%），按台股檔位取整 → $${shortTarget}` },
+        medium: { price: sugTarget, basis: targetPriceBasis },
+        long: { price: longTarget, basis: `基準現價 $${close}｜長期(1~3年+)評價延伸推算（中期漲幅之 1.7x），按台股檔位取整 → $${longTarget}` },
+      } : null,
     },
     modelTag: '本機資料彙整（免 Key）',
     updatedAt: todayLocalISO(),
@@ -1901,6 +1950,12 @@ export function diagnoseMarketLocal(ctx) {
     );
   }
 
+  const taiexMultiH = calcMultiHorizonMetrics(taiex, null, bundle.marketInst || [], {
+    kind: 'market',
+    decimals: 0,
+    instUnit: '億',
+  });
+
   return {
     decision: {
       stance,
@@ -1915,6 +1970,7 @@ export function diagnoseMarketLocal(ctx) {
         macro: { status: macroStatus, note: macroNotes.join('｜') || '尚無美股與價差資料' },
         news: { status: newsSent.status, note: newsSent.note },
       },
+      horizons: taiexMultiH.horizons,
       levels,
       actionPlan: planLines.join('\n'),
       breakdown,

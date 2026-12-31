@@ -2,6 +2,32 @@
 
 本專案遵循 [Semantic Versioning](https://semver.org/) 語意化版本規範。
 
+## [1.2.0] - 2026-12-31
+
+### 資安強化與 Demo 隔離
+- **線上互動示範站強制隔離 (`build_demo_site.mjs`、`src/vault/*`、`src/dock/settings_modals.js`、`src/shared/theme_init.js`)**：
+  - 建置期將示範站 4 個 HTML 頁面的 CSP `connect-src` 強制收斂為 `'none'`（零外連，阻擋 loopback 與雲端端點），並加上 `data-demo="1"` 使主題初始化改讀 `sessionStorage`。
+  - 示範模式下全面攔截 `localStorage` / `IndexedDB` / 檔案寫入與跨視窗 IPC，鎖定金庫管理密碼變更、救援金鑰、自動同步綁定、`.vault.enc` 匯出與檔案還原，並將安全標章替換為公開示範環境明文警示。
+- **密碼學完整性與縱深防禦 (`src/vault/crypto.js`、`src/portfolio/batch_import.js`、`src/data/finmind.js`、`scripts/fetch_demo_real_data.mjs`、`src/shared/runtime.js`、`.github/workflows/*`)**：
+  - 金庫信封升為 `v: 3`，主信封 AES-GCM AAD 完整綁定 `recovery.iter`、`recovery.salt`、`recovery.iv`、`recovery.wk` 與 `recovery.hint`（保留 `v: 1` / `v: 2` 向下相容讀取）。
+  - Gzip 解壓縮改用 Stream Reader 限制 `64 MB` 安全上限；CSV 公式注入防禦正則擴充涵蓋 `\n` 與 `|`。
+  - FinMind 前端錯誤訊息自動遮罩 Token；建置期 Node 腳本改以 `Authorization: Bearer` Header 傳遞。
+  - 新增頂層視窗 Clickjacking 防護遮罩；`.github/workflows/ci.yml` 與 `pages.yml` 之第三方 Actions 全數釘選完整 40 碼 Commit SHA。
+
+### 債券 ETF 免徵證交稅修法支援
+- **集中式台股證交稅率引擎 (`src/portfolio/engine.js`、`src/portfolio/tables.js`、`src/portfolio/batch_import.js`、`stock.html`)**：
+  - 公司債、金融債與被動式債券 ETF（`00xxxB`）免徵證交稅延長至 `2036-12-31`。
+  - 主動式債券 ETF（`00xxxD`）自 `2027-01-01`～`2036-12-31` 免徵證交稅（`2027/1/4` 首個交易日適用，之前維持 `0.1%`）。
+  - 槓桿型（`L`／正2）與反向型（`R`／反1）維持不免稅（`0.1%`）；主動式股票 ETF 維持 `0.1%`。
+  - 同步修正 `estimateEquityAtPrice` 未實現預估賣出稅、全站 `isEtfCategory()` 類別判斷，以及本機診斷 `detectEtfSubtype()` 中 `00680L` 誤判為債券型之缺陷。
+
+### 短、中、長期趨勢分析與持股總表升級
+- **前端多週期量化引擎與四大分析接入 (`src/indicators/horizons.js`、`src/ai/prompts.js`、`src/ai/local_diag.js`、`src/ai/parser.js`、`src/ai/renderer.js`、`src/analysis/*`、`analysis.html`)**：
+  - 個股技術面 (`tech`)、基本面展望 (`outlook`)、財報解析 (`financials`) 與大盤戰情室 (`market`) 一次產出短期、中期、長期三期趨勢評估與關鍵價位（含週／月 K 聚合）；`outlook` 同步產出 `horizonTargets` 三期目標價且不覆蓋手寫研究筆記。
+- **持股總表保留 11 欄結構並精簡目標價欄位 (`stock.html`、`src/portfolio/tables.js`、`src/portfolio/app.js`、`styles.css`)**：
+  - 新增「目標價視角」切換（各股設定／看短／看中／看長）與表尾 `<tfoot>` 小計列（含淨值加權空間）。
+  - 「目標價與趨勢」欄移除截斷摘要文字、來源徽章僅顯示目前採用來源、新增三期迷你多空燈號與 `?` 導覽小解說；點擊來源徽章彈窗內可直接切換來源與短／中／長週期。
+
 ## [1.1.1] - 2026-12-30
 
 ### 新增功能與體驗改善

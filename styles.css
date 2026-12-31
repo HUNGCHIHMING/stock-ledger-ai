@@ -4862,3 +4862,698 @@ html:not(.dark) .guide-visual-callout-item {
     padding: 8px 12px;
   }
 }
+
+/* ==================== 工作包 2：短／中／長期趨勢、表尾小計與目標價切換 ==================== */
+.stock-table-foot tr {
+  border-top: 2px solid var(--ds-border-strong, rgba(71, 85, 105, 0.9));
+  background: var(--ds-surface-subtle, rgba(15, 23, 42, 0.72));
+}
+
+html:not(.dark) .stock-table-foot tr {
+  background: #f8fafc;
+  border-top-color: #cbd5e1;
+}
+
+.tp-horizon-override-lbl {
+  color: #f59e0b !important;
+  font-weight: 600;
+}
+
+.tp-horizons-mini-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+html:not(.dark) .tp-horizons-mini-row {
+  color: #64748b;
+}
+
+.tp-horizon-dot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.tp-horizon-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.tp-horizon-dot.is-bull { background: #f43f5e; }
+.tp-horizon-dot.is-neutral { background: #f59e0b; }
+.tp-horizon-dot.is-bear { background: #10b981; }
+
+html[data-color-scheme="intl"] .tp-horizon-dot.is-bull { background: #10b981; }
+html[data-color-scheme="intl"] .tp-horizon-dot.is-bear { background: #f43f5e; }
+
+.tp-horizons-mini-sep {
+  opacity: 0.45;
+}
+
+.horizon-strip {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.horizon-strip-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+html:not(.dark) .horizon-strip-title {
+  color: #334155;
+}
+
+.horizon-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .horizon-strip-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.horizon-card {
+  border-radius: 10px;
+  border: 1px solid rgba(51, 65, 85, 0.75);
+  background: rgba(2, 6, 23, 0.55);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+html:not(.dark) .horizon-card {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.horizon-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.horizon-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+html:not(.dark) .horizon-card-title {
+  color: #0f172a;
+}
+
+.horizon-card-tf {
+  font-size: 10px;
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+.horizon-card-summary {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  margin: 0;
+}
+
+html:not(.dark) .horizon-card-summary {
+  color: #475569;
+}
+
+.horizon-card-level {
+  font-size: 11px;
+  font-weight: 600;
+  color: #38bdf8;
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+  padding-top: 4px;
+  margin-top: auto;
+}
+
+html:not(.dark) .horizon-card-level {
+  color: #0284c7;
+  border-top-color: #e2e8f0;
+}
+
+.note-horizon-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(71, 85, 105, 0.8);
+  background: rgba(15, 23, 42, 0.7);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.note-horizon-pill:hover {
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+
+.note-horizon-pill.is-active {
+  border-color: rgba(16, 185, 129, 0.65);
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+.tp-pop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-pop-horizon-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tp-pop-horizon-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tp-pop-horizon-btn {
+  text-align: left;
+  border-radius: 8px;
+  border: 1px solid rgba(71, 85, 105, 0.8);
+  background: rgba(15, 23, 42, 0.65);
+  padding: 6px 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tp-pop-horizon-btn:hover {
+  border-color: #38bdf8;
+}
+
+.tp-pop-horizon-btn.is-active {
+  border-color: rgba(16, 185, 129, 0.75);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.tp-pop-horizon-name {
+  font-size: 10px;
+  color: #cbd5e1;
+  line-height: 1.25;
+}
+
+.tp-pop-horizon-price {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-top: 2px;
+}
+
+.tp-pop-horizon-gap {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tp-pop-alt-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 4px 0;
+}
+
+.tp-pop-alt-pill {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(71, 85, 105, 0.8);
+  background: rgba(2, 6, 23, 0.6);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.tp-pop-alt-pill:hover {
+  border-color: #38bdf8;
+}
+
+.tp-pop-alt-pill.is-active {
+  border-color: rgba(16, 185, 129, 0.75);
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+/* ==================== 工作包 3：Demo 警示與 Clickjacking 防護遮罩 ==================== */
+.dock-safe-badge.is-demo-warn {
+  border-color: rgba(245, 158, 11, 0.55) !important;
+  background: rgba(245, 158, 11, 0.14) !important;
+  color: #fcd34d !important;
+}
+
+.frame-guard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(2, 6, 23, 0.96);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.frame-guard-card {
+  max-width: 440px;
+  width: 100%;
+  border-radius: 16px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.frame-guard-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #fcd34d;
+}
+
+.frame-guard-desc {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #cbd5e1;
+  margin: 0;
+}
+
+.frame-guard-btn {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* ==================== 基本面目標價對稱排版與全寬折疊對照 ==================== */
+.tp-basis-toggle {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(71, 85, 105, 0.7);
+  background: rgba(15, 23, 42, 0.55);
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.tp-basis-toggle:hover {
+  border-color: #38bdf8;
+  color: #e2e8f0;
+}
+
+html:not(.dark) .tp-basis-toggle {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+html:not(.dark) .tp-basis-toggle:hover {
+  border-color: #0284c7;
+  color: #0f172a;
+}
+
+.tp-basis-drawer {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(51, 65, 85, 0.7);
+  background: rgba(2, 6, 23, 0.45);
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tp-basis-drawer.hidden,
+.tp-compare-basis-drawer.hidden {
+  display: none;
+}
+
+html:not(.dark) .tp-basis-drawer {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.tp-basis-row {
+  width: 100%;
+  text-align: left;
+  border-radius: 7px;
+  border: 1px solid rgba(51, 65, 85, 0.55);
+  background: rgba(15, 23, 42, 0.45);
+  color: #cbd5e1;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tp-basis-row:hover:not(.is-disabled) {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.tp-basis-row.is-active {
+  border-color: rgba(16, 185, 129, 0.65);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.tp-basis-row.is-disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.tp-basis-row-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tp-basis-row-tag {
+  color: #e2e8f0;
+}
+
+.tp-basis-row.is-active .tp-basis-row-tag,
+.tp-basis-row.is-active .tp-basis-row-price {
+  color: #34d399;
+}
+
+.tp-basis-row-price {
+  color: #f8fafc;
+}
+
+.tp-basis-row-text {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #94a3b8;
+  word-break: break-word;
+}
+
+html:not(.dark) .tp-basis-row {
+  border-color: #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+}
+
+html:not(.dark) .tp-basis-row:hover:not(.is-disabled) {
+  border-color: #0284c7;
+  background: #f0f9ff;
+}
+
+html:not(.dark) .tp-basis-row.is-active {
+  border-color: rgba(5, 150, 105, 0.5);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+html:not(.dark) .tp-basis-row-tag,
+html:not(.dark) .tp-basis-row-price {
+  color: #0f172a;
+}
+
+html:not(.dark) .tp-basis-row.is-active .tp-basis-row-tag,
+html:not(.dark) .tp-basis-row.is-active .tp-basis-row-price {
+  color: #047857;
+}
+
+html:not(.dark) .tp-basis-row-text {
+  color: #475569;
+}
+
+.tp-compare-details {
+  border-radius: 12px;
+  border: 1px solid rgba(51, 65, 85, 0.8);
+  background: rgba(15, 23, 42, 0.42);
+  padding: 8px 12px;
+}
+
+html:not(.dark) .tp-compare-details {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.tp-compare-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tp-compare-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tp-compare-summary::after {
+  content: '▾';
+  font-size: 11px;
+  color: #94a3b8;
+  transition: transform 0.16s ease;
+}
+
+.tp-compare-details[open] .tp-compare-summary::after {
+  transform: rotate(180deg);
+}
+
+html:not(.dark) .tp-compare-summary {
+  color: #334155;
+}
+
+.tp-compare-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html:not(.dark) .tp-compare-list {
+  border-top-color: #e2e8f0;
+}
+
+.tp-compare-item {
+  border-radius: 8px;
+  border: 1px solid rgba(51, 65, 85, 0.55);
+  background: rgba(2, 6, 23, 0.35);
+  padding: 7px 10px;
+}
+
+html:not(.dark) .tp-compare-item {
+  border-color: #e2e8f0;
+  background: #ffffff;
+}
+
+.tp-compare-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tp-compare-prov {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #e2e8f0;
+  min-width: 0;
+}
+
+html:not(.dark) .tp-compare-prov {
+  color: #1e293b;
+}
+
+.tp-compare-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.tp-compare-empty-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed rgba(71, 85, 105, 0.65);
+  color: #94a3b8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+html:not(.dark) .tp-compare-empty-pill {
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
+.tp-compare-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(71, 85, 105, 0.7);
+  background: rgba(30, 41, 59, 0.7);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tp-compare-chip.is-emerald {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+
+.tp-compare-chip.is-amber {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+html:not(.dark) .tp-compare-chip {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+html:not(.dark) .tp-compare-chip.is-emerald {
+  border-color: rgba(5, 150, 105, 0.4);
+  background: rgba(16, 185, 129, 0.1);
+  color: #047857;
+}
+
+.tp-compare-basis-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(71, 85, 105, 0.75);
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.tp-compare-basis-btn:hover,
+.tp-compare-basis-btn.is-open {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+}
+
+.tp-compare-basis-drawer {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-top: 1px dashed rgba(71, 85, 105, 0.55);
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html:not(.dark) .tp-compare-basis-drawer {
+  border-top-color: #cbd5e1;
+  color: #475569;
+}
+
+/* 引導彈窗分數公式排版 */
+.tw-guide-math-box {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: rgba(2, 6, 23, 0.55);
+  overflow-x: auto;
+}
+
+html:not(.dark) .tw-guide-math-box {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+.tw-math-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+html:not(.dark) .tw-math-eq {
+  color: #0f172a;
+}
+
+.tw-math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.2;
+}
+
+.tw-math-frac.is-sub {
+  font-size: 10px;
+}
+
+.tw-math-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px 2px;
+  border-bottom: 1px solid currentColor;
+}
+
+.tw-math-den {
+  padding: 2px 4px 0;
+}

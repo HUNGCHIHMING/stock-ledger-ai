@@ -92,7 +92,26 @@ export function readMetaFromStorage(nsId) {
   }
 }
 
+function isDemoMode() {
+  try {
+    const demo = globalThis.TWStockDemo;
+    return Boolean(demo && typeof demo.isActive === 'function' && demo.isActive());
+  } catch (_) {
+    return false;
+  }
+}
+
 export function loadMeta(state) {
+  if (isDemoMode()) {
+    state.meta = normalizeMetaObj({
+      mode: 'demo',
+      autoBackupEnabled: false,
+      autoBackupFileName: '',
+      remindDisabled: true,
+      dirtyCount: 0,
+    });
+    return;
+  }
   const disk = readMetaFromStorage(state.nsId);
   if (disk) {
     state.meta = disk;
@@ -102,12 +121,24 @@ export function loadMeta(state) {
 }
 
 export function saveMeta(state) {
+  if (isDemoMode()) return;
   try {
     globalThis.localStorage.setItem(lsKeyMeta(state.nsId), JSON.stringify(state.meta));
   } catch (_) {}
 }
 
 export function patchMeta(state, patchOrUpdater) {
+  if (isDemoMode()) {
+    state.meta = normalizeMetaObj({
+      ...state.meta,
+      mode: 'demo',
+      autoBackupEnabled: false,
+      autoBackupFileName: '',
+      remindDisabled: true,
+      dirtyCount: 0,
+    });
+    return state.meta;
+  }
   const disk = readMetaFromStorage(state.nsId);
   const base = disk
     ? normalizeMetaObj(disk, state.meta)
@@ -151,6 +182,7 @@ export function openIdb(nsId) {
 }
 
 export async function saveEnvelopeToIdb(nsId, env) {
+  if (isDemoMode()) return;
   const db = await openIdb(nsId);
   try {
     await new Promise((res, rej) => {
@@ -184,6 +216,7 @@ export async function loadEnvelopeFromIdb(nsId) {
 }
 
 export async function clearEnvelopeInIdb(nsId) {
+  if (isDemoMode()) return;
   try {
     const db = await openIdb(nsId);
     try {
@@ -200,6 +233,7 @@ export async function clearEnvelopeInIdb(nsId) {
 }
 
 export async function saveIdbHandle(nsId, slot, handle) {
+  if (isDemoMode()) return;
   try {
     const db = await openIdb(nsId);
     try {
@@ -234,6 +268,7 @@ export async function loadIdbHandle(nsId, slot) {
 }
 
 export async function clearIdbHandle(nsId, slot) {
+  if (isDemoMode()) return;
   try {
     const db = await openIdb(nsId);
     try {
@@ -283,6 +318,7 @@ export async function readLocalEnvelope(state) {
 }
 
 export async function writeEnvelopeToDisk(state, env, hooks = null) {
+  if (isDemoMode()) return 'demo-session';
   state.memEnvelope = env;
   const serialized = JSON.stringify(env);
   try {

@@ -524,10 +524,33 @@ export function saveOutlookCacheEntry(code, outlookObj, meta = {}, explicitProv 
     o.suggestedTargetPrice !== undefined &&
     o.suggestedTargetPrice !== null &&
     o.suggestedTargetPrice !== '' &&
-    Number.isFinite(Number(o.suggestedTargetPrice));
+    Number.isFinite(Number(o.suggestedTargetPrice)) &&
+    Number(o.suggestedTargetPrice) > 0;
+  const explicitTargetField =
+    Object.prototype.hasOwnProperty.call(o, 'suggestedTargetPrice') ||
+    Object.prototype.hasOwnProperty.call(o, 'horizonTargets');
+  const medFallbackPrice =
+    !hasNewTarget &&
+    o.horizonTargets &&
+    o.horizonTargets.medium &&
+    Number.isFinite(Number(o.horizonTargets.medium.price)) &&
+    Number(o.horizonTargets.medium.price) > 0
+      ? Number(o.horizonTargets.medium.price)
+      : null;
+  const resolvedEntryTarget = hasNewTarget ? Number(o.suggestedTargetPrice) : medFallbackPrice;
+  const hasEntryTarget = resolvedEntryTarget !== null;
   const rawBasis = typeof o.targetPriceBasis === 'string' ? o.targetPriceBasis.trim() : '';
+  const fallbackNoTargetBasis =
+    !hasEntryTarget && o.horizonTargets && o.horizonTargets.medium && o.horizonTargets.medium.basis
+      ? String(o.horizonTargets.medium.basis).trim()
+      : '';
   const modelTag = meta.modelTag || AI_PROVIDER_META[prov]?.label || prov;
-  const keepsPrevTopTarget = !preserveUserFields && cur.targetPrice !== null && cur.targetPrice !== undefined && cur.targetPrice !== '';
+  const keepsPrevTopTarget =
+    !preserveUserFields &&
+    !explicitTargetField &&
+    cur.targetPrice !== null &&
+    cur.targetPrice !== undefined &&
+    cur.targetPrice !== '';
   const entry = {
     provider: prov,
     modelTag,
@@ -535,10 +558,12 @@ export function saveOutlookCacheEntry(code, outlookObj, meta = {}, explicitProv 
     outlook: preserveUserFields ? (o.outlook || '') : (o.outlook || cur.outlook || ''),
     catalysts: preserveUserFields ? (o.catalysts || '') : (o.catalysts || cur.catalysts || ''),
     risks: preserveUserFields ? (o.risks || '') : (o.risks || cur.risks || ''),
-    targetPrice: preserveUserFields ? (o.suggestedTargetPrice ?? null) : (o.suggestedTargetPrice ?? cur.targetPrice ?? null),
-    targetPriceSource: hasNewTarget ? prov : (keepsPrevTopTarget ? (cur.targetPriceSource || '') : ''),
-    targetPriceModelTag: hasNewTarget ? modelTag : (keepsPrevTopTarget ? (cur.targetPriceModelTag || '') : ''),
-    targetPriceBasis: hasNewTarget ? rawBasis : (keepsPrevTopTarget ? (cur.targetPriceBasis || '') : ''),
+    targetPrice: resolvedEntryTarget,
+    targetPriceSource: hasEntryTarget ? prov : '',
+    targetPriceModelTag: hasEntryTarget ? modelTag : '',
+    targetPriceBasis: rawBasis || fallbackNoTargetBasis || '',
+    horizons: o.horizons || null,
+    horizonTargets: o.horizonTargets || null,
     stopLossPrice: preserveUserFields ? (o.suggestedStopLoss ?? null) : (o.suggestedStopLoss ?? cur.stopLossPrice ?? null),
     outlookSources: meta.sources || [],
     outlookSearchQueries: meta.searchQueries || [],
@@ -585,17 +610,32 @@ export function saveOutlookCacheEntry(code, outlookObj, meta = {}, explicitProv 
       outlookActiveProvider: nextActive,
     };
   } else {
+    const nextTopTarget = keepsPrevTopTarget ? cur.targetPrice : entry.targetPrice;
+    const nextTopSource = keepsPrevTopTarget ? (cur.targetPriceSource || '') : entry.targetPriceSource;
+    const nextTopModelTag = keepsPrevTopTarget ? (cur.targetPriceModelTag || '') : entry.targetPriceModelTag;
+    const nextTopBasis = keepsPrevTopTarget ? (cur.targetPriceBasis || '') : entry.targetPriceBasis;
+    const nextTopUpdatedAt = hasEntryTarget
+      ? entry.updatedAt
+      : (keepsPrevTopTarget ? (cur.targetPriceUpdatedAt || cur.updatedAt || entry.updatedAt) : '');
+    const nextTopHorizon = hasEntryTarget
+      ? (['short', 'medium', 'long'].includes(cur.targetPriceHorizon) && bucket.activeProvider === prov ? cur.targetPriceHorizon : 'medium')
+      : (keepsPrevTopTarget ? (cur.targetPriceHorizon || '') : '');
+    const nextTopHorizonTargets = keepsPrevTopTarget ? (cur.horizonTargets || null) : entry.horizonTargets;
+
     notesAll[code] = {
       ...cur,
       thesis: entry.thesis,
       outlook: entry.outlook,
       catalysts: entry.catalysts,
       risks: entry.risks,
-      targetPrice: entry.targetPrice,
-      targetPriceSource: entry.targetPriceSource,
-      targetPriceModelTag: entry.targetPriceModelTag,
-      targetPriceBasis: entry.targetPriceBasis,
-      targetPriceUpdatedAt: hasNewTarget ? entry.updatedAt : (cur.targetPriceUpdatedAt || entry.updatedAt),
+      targetPrice: nextTopTarget,
+      targetPriceSource: nextTopSource,
+      targetPriceModelTag: nextTopModelTag,
+      targetPriceBasis: nextTopBasis,
+      targetPriceUpdatedAt: nextTopUpdatedAt,
+      targetPriceHorizon: nextTopHorizon,
+      horizons: entry.horizons || cur.horizons || null,
+      horizonTargets: nextTopHorizonTargets,
       stopLossPrice: entry.stopLossPrice,
       outlookSources: entry.outlookSources,
       outlookSearchQueries: entry.outlookSearchQueries,
@@ -615,17 +655,22 @@ export function setOutlookActiveProvider(code, prov) {
   const bucket = getOutlookCacheBucket(cur);
   const entry = bucket.byProvider[prov];
   if (!entry) return false;
+  const entryTp = Number(entry.targetPrice);
+  const hasEntryTp = Number.isFinite(entryTp) && entryTp > 0;
   notesAll[code] = {
     ...cur,
     thesis: entry.thesis ?? '',
     outlook: entry.outlook ?? '',
     catalysts: entry.catalysts ?? '',
     risks: entry.risks ?? '',
-    targetPrice: entry.targetPrice ?? null,
-    targetPriceSource: entry.targetPriceSource || (Number(entry.targetPrice) > 0 ? prov : ''),
-    targetPriceModelTag: entry.targetPriceModelTag || entry.modelTag || '',
+    targetPrice: hasEntryTp ? entryTp : null,
+    targetPriceSource: hasEntryTp ? (entry.targetPriceSource || prov) : '',
+    targetPriceModelTag: hasEntryTp ? (entry.targetPriceModelTag || entry.modelTag || '') : '',
     targetPriceBasis: entry.targetPriceBasis || '',
-    targetPriceUpdatedAt: entry.updatedAt || '',
+    targetPriceUpdatedAt: hasEntryTp ? (entry.updatedAt || '') : '',
+    targetPriceHorizon: hasEntryTp ? (entry.horizonTargets ? 'medium' : 'legacy') : '',
+    horizons: entry.horizons || null,
+    horizonTargets: entry.horizonTargets || null,
     stopLossPrice: entry.stopLossPrice ?? null,
     outlookSources: entry.outlookSources || [],
     outlookSearchQueries: entry.outlookSearchQueries || [],

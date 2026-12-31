@@ -419,12 +419,14 @@ async function applySyncedMeta(incomingMeta = null) {
 }
 
 async function handleRemoteMetaSync({ meta, syncId, source }) {
+  if (getDemoRuntime()) return;
   await ensureNamespace(state);
   await applySyncedMeta(meta);
   broadcastMetaSync(state, { syncId, excludeSource: source });
 }
 
 function bindStorageSyncListener() {
+  if (getDemoRuntime()) return;
   if (state.storageListenerBound || typeof globalThis.addEventListener !== 'function') return;
   state.storageListenerBound = true;
   globalThis.addEventListener('storage', (ev) => {
@@ -461,6 +463,7 @@ function bindActivityListeners() {
 }
 
 async function handleRemoteUnlock({ wrap, secretsWrap, syncId, source }) {
+  if (getDemoRuntime()) return false;
   await ensureNamespace(state);
   loadMeta(state);
   if (state.unlocked && state.sessKeyB64 && wrap && wrap.sk === state.sessKeyB64) {
@@ -998,10 +1001,24 @@ async function exportEncryptedBackup() {
 }
 
 function reauthAutoBackup() {
+  if (getDemoRuntime()) {
+    return Promise.resolve({
+      ok: false,
+      missingHandle: true,
+      message: '線上示範模式不支援自動同步備份',
+    });
+  }
   return reauthAutoBackupPermission(state, hooks);
 }
 
 async function syncAutoBackupNow() {
+  if (getDemoRuntime()) {
+    return {
+      ok: false,
+      autoBackupNeedsPerm: false,
+      message: '線上示範模式不支援自動同步備份',
+    };
+  }
   await flush();
   const autoBackupNeedsPerm = Boolean(state.autoBackupNeedsPerm);
   return {
@@ -1014,6 +1031,7 @@ async function syncAutoBackupNow() {
 }
 
 async function unbindAutoBackup() {
+  if (getDemoRuntime()) return { ok: false, message: '線上示範模式不支援此操作' };
   patchMeta(state, {
     autoBackupEnabled: false,
     autoBackupFileName: '',
@@ -1032,6 +1050,9 @@ async function unbindAutoBackup() {
 }
 
 function saveBackupPrefs({ remindDays, remindChanges, remindDisabled, ackDisableWarn } = {}) {
+  if (getDemoRuntime()) {
+    return { remindDays: DEFAULT_REMIND_DAYS, remindChanges: DEFAULT_REMIND_CHANGES, remindDisabled: true };
+  }
   const hasDisabledArg = remindDisabled !== undefined;
   const nextDisabled = hasDisabledArg
     ? Boolean(remindDisabled)

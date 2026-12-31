@@ -1,6 +1,10 @@
 import {
   todayLocalISO,
   calcTradeFees,
+  isEtfCategory,
+  inferDefaultCategoryByCode,
+  classifyTwTaxInstrument,
+  resolveTwSecuritiesTaxRate,
   estimateMarginRepayFifo,
   MARGIN_INTEREST_LOT_POLICY,
   calcXIRR,
@@ -59,6 +63,7 @@ import {
   getDictSize,
 } from '../shared/tw_stocks_dict.js';
 import { escapeHtml } from '../shared/format.js';
+import { resolveTargetPriceMeta, HORIZON_META, HORIZON_KEYS } from '../shared/target_price_meta.js';
 import { getUiPrefs, saveUiPrefs, onUiPrefsChange } from '../shared/ui_prefs.js';
 import { createPageGuideController } from '../shared/guide_tour.js';
 
@@ -179,6 +184,7 @@ const uiState = {
   rankScope: 'all',
   realizedPeriod: 'year',
   holdingOnly: true,
+  targetView: 'stock',
   categoryFilter: 'ALL',
   searchQuery: '',
   sortKey: 'marketValue',
@@ -268,6 +274,14 @@ function updateSegmentedButtons() {
       !uiState.holdingOnly ? 'bg-white dark:bg-slate-950 text-sky-500 shadow-xs' : 'text-slate-500 dark:text-slate-400'
     }`;
   }
+  document.querySelectorAll('.stock-target-view-btn').forEach((btn) => {
+    const active = (btn.dataset.targetView || 'stock') === (uiState.targetView || 'stock');
+    btn.className = `stock-target-view-btn px-2.5 py-1.5 rounded-md transition ${
+      active
+        ? 'bg-white dark:bg-slate-950 text-sky-500 font-semibold shadow-xs'
+        : 'text-slate-500 dark:text-slate-400 font-medium'
+    }`;
+  });
 }
 
 const NOTES_STORAGE_KEY = 'tw_stock_analysis_notes_v1';
@@ -752,6 +766,50 @@ async function startApp() {
           tip: '可點擊「⚙ ETF 成分股比例」自行更新或貼上各檔 ETF 最新權重。',
         };
       }
+      if (key === 'stock-weighted-upside') {
+        const st = tables.getLatestTargetFootStats?.() || null;
+        const mathHtml =
+          '<div class="tw-math-eq">' +
+          '<span>淨值加權空間 ＝</span>' +
+          '<span class="tw-math-frac">' +
+          '<span class="tw-math-num">Σ（各股帳面淨值 × <span class="tw-math-frac is-sub"><span class="tw-math-num">目標價 − 現價</span><span class="tw-math-den">現價</span></span>）</span>' +
+          '<span class="tw-math-den">Σ 各股帳面淨值</span>' +
+          '</span>' +
+          '</div>';
+        if (!st || !(st.weightedUpsideDen > 0)) {
+          return {
+            title: '表尾「淨值加權空間」',
+            summary: '依目前「有持股且有設目標價」標的的帳面淨值加權計算，若全數走到目標價時整體持股淨值的預估漲跌幅。',
+            formulaMathHtml: mathHtml,
+            formulaLines: [
+              '目前篩選清單尚無「有持股且已設目標價」的標的，故不計入加權。',
+            ],
+            tip: '前往看盤頁「基本面與展望」設定目標價後，表尾會依目前視角即時加權重算。',
+          };
+        }
+        const topItems = st.items.slice(0, 5);
+        const restItems = st.items.slice(5);
+        const detailLines = topItems.map(
+          (it) =>
+            `• ${it.code} ${it.name}：淨值 $${fmtInt(it.marketValue)} × ${fmtPct(it.upside, 2, true)} = ${fmtSigned(it.contrib)}（$${fmtNum(it.currentPrice, 2)} → $${fmtNum(it.effTarget, 1)}）`
+        );
+        if (restItems.length > 0) {
+          const restNet = restItems.reduce((sum, x) => sum + x.marketValue, 0);
+          const restContrib = restItems.reduce((sum, x) => sum + x.contrib, 0);
+          detailLines.push(`• 其餘 ${restItems.length} 檔合計：淨值 $${fmtInt(restNet)} → 貢獻 ${fmtSigned(restContrib)}`);
+        }
+        return {
+          title: '表尾「淨值加權空間」',
+          summary: '以各股帳面淨值當權重，計算目前有設目標價的持股若全數走到各自目標價，整體持股淨值預估變動幅度（比簡單平均更能反映重倉股影響）。',
+          formulaMathHtml: mathHtml,
+          formulaLines: [
+            `目前視角：${st.viewLabel}（計入 ${st.items.length} 檔持股，達標 ${st.reachedCount}/${st.targetCount} 檔）`,
+            `實算：${fmtSigned(st.weightedUpsideNum)} ÷ $${fmtInt(st.weightedUpsideDen)} = ${fmtPct(st.weightedUpside, 2, true)}`,
+            ...detailLines,
+          ],
+          tip: '切換上方「各股設定 / 看短 / 看中 / 看長」或篩選分類時，此算式與數值會即時同步重算。',
+        };
+      }
       return null;
     },
     steps: [
@@ -846,66 +904,175 @@ const HELP_TIPS = {
   'xirr-stock':
     '<div class="font-semibold mb-1">個股 XIRR（年化報酬率）</div>' +
     '考量該標的<strong>每筆買進、賣出、配息的確切日期</strong>與目前帳面淨值所算出的等效年化報酬率；持有期間很短或現金流單向時，數值波動會較大。',
+  'target-trend':
+    '<div class="font-semibold mb-1">🎯 目標價與趨勢 — 導覽小解說</div>' +
+    '<ul class="space-y-1.5 text-[11px] leading-relaxed">' +
+    '<li><strong>1. 週期標記 目標(短／中／長)：</strong>對應看盤頁「基本面與展望」的短期（1～3 月）、中期（2～4 季，預設）、長期（1～3 年+），與技術面 TP1／TP2 各自獨立。</li>' +
+    '<li><strong>2. 來源徽章：</strong>只顯示目前採用來源；點擊可開啟對照視窗查看算式，並直接切換不同來源或短／中／長週期。</li>' +
+    '<li><strong>3. 三期多空燈號：</strong>紅點偏多／黃點中性／綠點偏空（隨漲跌配色切換），一眼辨識共振或背離。</li>' +
+    '<li><strong>4. 表尾「淨值加權空間」：</strong>依各檔帳面淨值加權計算整體距離目標空間，隨上方視角切換即時重算。</li>' +
+    '</ul>',
 };
 
 let activeHelpTipAnchor = null;
 let helpTipPinned = false;
 
+function applyTargetChoiceFromPopover(code, provKey, horizonKey) {
+  const notesAll = storage.readVaultJsonSafe(NOTES_STORAGE_KEY, {}) || {};
+  const cur = notesAll[code] && typeof notesAll[code] === 'object' ? { ...notesAll[code] } : {};
+  const byProv = cur.outlookByProvider && typeof cur.outlookByProvider === 'object' ? cur.outlookByProvider : {};
+  const entry = provKey && byProv[provKey] ? byProv[provKey] : null;
+
+  let nextTp = cur.targetPrice;
+  let nextBasis = cur.targetPriceBasis || '';
+  let nextModelTag = cur.targetPriceModelTag || '';
+  let nextUpdatedAt = todayLocalISO();
+  let nextHorizon = horizonKey && ['short', 'medium', 'long'].includes(horizonKey) ? horizonKey : (cur.targetPriceHorizon || 'medium');
+
+  if (entry) {
+    const hTargets = entry.horizonTargets && typeof entry.horizonTargets === 'object' ? entry.horizonTargets : null;
+    if (horizonKey && hTargets && hTargets[horizonKey] && Number(hTargets[horizonKey].price) > 0) {
+      nextTp = Number(hTargets[horizonKey].price);
+      nextBasis = hTargets[horizonKey].basis || entry.targetPriceBasis || '';
+      nextHorizon = horizonKey;
+    } else if (Number(entry.targetPrice) > 0) {
+      nextTp = Number(entry.targetPrice);
+      nextBasis = entry.targetPriceBasis || '';
+      nextHorizon = hTargets ? 'medium' : 'legacy';
+    }
+    nextModelTag = entry.targetPriceModelTag || entry.modelTag || provKey;
+    nextUpdatedAt = entry.updatedAt || nextUpdatedAt;
+    cur.targetPriceSource = provKey;
+    cur.outlookActiveProvider = provKey;
+    cur.horizons = entry.horizons || cur.horizons || null;
+    cur.horizonTargets = entry.horizonTargets || cur.horizonTargets || null;
+  } else {
+    const hTargets = cur.horizonTargets && typeof cur.horizonTargets === 'object' ? cur.horizonTargets : null;
+    if (horizonKey && hTargets && hTargets[horizonKey] && Number(hTargets[horizonKey].price) > 0) {
+      nextTp = Number(hTargets[horizonKey].price);
+      nextBasis = hTargets[horizonKey].basis || nextBasis;
+      nextHorizon = horizonKey;
+    }
+  }
+
+  notesAll[code] = {
+    ...cur,
+    targetPrice: nextTp,
+    targetPriceHorizon: nextHorizon,
+    targetPriceModelTag: nextModelTag,
+    targetPriceBasis: nextBasis,
+    targetPriceUpdatedAt: nextUpdatedAt,
+    updatedAt: todayLocalISO(),
+  };
+  storage.writeVaultJsonSafe(NOTES_STORAGE_KEY, notesAll);
+  uiState.targetView = 'stock';
+  recomputeAndRenderAll();
+  const hLabel = HORIZON_META[nextHorizon] ? HORIZON_META[nextHorizon].label : '舊單一目標';
+  showToast(`已切換 ${code} 目標價（${hLabel}）`, 'success');
+}
+
 function buildTargetOriginPopoverHtml(code) {
   const m = latestSummary && Array.isArray(latestSummary.stockMetrics)
     ? latestSummary.stockMetrics.find((x) => x.code === code)
     : null;
-  if (!m || !m.targetPrice || !m.targetPriceMeta) return '';
-  const meta = m.targetPriceMeta;
-  const isHit = m.currentPrice >= m.targetPrice;
-  const gapPct = m.currentPrice > 0 ? ((m.targetPrice - m.currentPrice) / m.currentPrice) * 100 : null;
+  if (!m) return '';
+  const st = (appData && Array.isArray(appData.stocks) && appData.stocks.find((s) => s.code === code)) || { code: m.code, name: m.name };
+  const horizonOverride = uiState.targetView && ['short', 'medium', 'long'].includes(uiState.targetView) ? uiState.targetView : null;
+  const meta = resolveTargetPriceMeta(st, latestNotesByCode, { horizonOverride });
+  const effTarget = meta.targetPrice;
+  if (!effTarget) return '';
+
+  const isHit = m.currentPrice >= effTarget;
+  const gapPct = m.currentPrice > 0 ? ((effTarget - m.currentPrice) / m.currentPrice) * 100 : null;
   const anaUrl = `analysis.html?code=${encodeURIComponent(m.code)}&tab=analysis`;
   const scopeNote = meta.fromNotes
     ? '資料來源：看盤頁「📝 基本面與展望」分頁（與「技術分析」分頁的 TP1／TP2 停利價各自獨立）'
     : '資料來源：帳務本舊欄位（stock.analysis），非看盤頁「技術分析」分頁';
   const statusLine = isHit
-    ? `帳務現價 $${fmtNum(m.currentPrice, 2)} ≥ 目標價 $${fmtNum(m.targetPrice, 1)} → 觸發「🎯 達目標價」`
+    ? `帳務現價 $${fmtNum(m.currentPrice, 2)} ≥ 目標價 $${fmtNum(effTarget, 1)} → 觸發「🎯 達目標價」`
     : gapPct !== null
-      ? `帳務現價 $${fmtNum(m.currentPrice, 2)} 距目標價 $${fmtNum(m.targetPrice, 1)} 空間 ${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(2)}%`
-      : `目標價 $${fmtNum(m.targetPrice, 1)}`;
-  const showAlts =
-    Array.isArray(meta.alternatives) &&
-    meta.alternatives.length > 0 &&
-    (meta.alternatives.length > 1 || meta.alternatives[0].provider !== meta.sourceKey);
-  const altsHtml = showAlts
-    ? `<div class="tp-pop-alts">
-        <div class="tp-pop-alts-title">「基本面與展望」分頁已存目標價對照（${meta.hasBothLocalAndAi ? '本機與 AI 皆有紀錄' : `共 ${meta.alternatives.length} 組`}）</div>
-        ${meta.alternatives
-          .map(
-            (alt) => `<div class="tp-pop-alt-item">
-              <div class="tp-pop-alt-head">
-                <span class="font-medium">${alt.icon} ${escapeHtml(alt.modelTag || alt.shortLabel)}${alt.updatedAt ? ` <span class="tp-pop-alt-ts font-mono">${escapeHtml(alt.updatedAt)}</span>` : ''}</span>
-                <span class="tabular-nums font-semibold whitespace-nowrap">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="tp-pop-active-tag">目前採用</span>' : ''}</span>
-              </div>
-              <div class="tp-pop-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>
-            </div>`
-          )
-          .join('')}
+      ? `帳務現價 $${fmtNum(m.currentPrice, 2)} 距目標價 $${fmtNum(effTarget, 1)} 空間 ${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(2)}%`
+      : `目標價 $${fmtNum(effTarget, 1)}`;
+
+  const hTargets = meta.activeHorizonTargets;
+  const horizonPickerHtml = hTargets
+    ? `<div class="tp-pop-horizon-wrap">
+        <div class="tp-pop-section-title">本股採用週期（點一下立即切換）</div>
+        <div class="tp-pop-horizon-grid">
+          ${HORIZON_KEYS.filter((hk) => hTargets[hk] && Number(hTargets[hk].price) > 0)
+            .map((hk) => {
+              const hm = HORIZON_META[hk];
+              const p = Number(hTargets[hk].price);
+              const dPct = m.currentPrice > 0 ? ((p - m.currentPrice) / m.currentPrice) * 100 : 0;
+              const isAct = meta.horizonKey === hk;
+              return `<button type="button" class="tp-pop-horizon-btn${isAct ? ' is-active' : ''}" data-tp-pick-code="${escapeHtml(m.code)}" data-tp-pick-prov="${escapeHtml(meta.sourceKey)}" data-tp-pick-h="${hk}">
+                <div class="tp-pop-horizon-name">${hm.label}（${hm.range}）${isAct ? ' ✓' : ''}</div>
+                <div class="tp-pop-horizon-price tabular-nums">$${fmtNum(p, 1)}</div>
+                <div class="tp-pop-horizon-gap tabular-nums ${dPct >= 0 ? 'rise-text' : 'fall-text'}">${dPct >= 0 ? '+' : ''}${dPct.toFixed(1)}%</div>
+              </button>`;
+            })
+            .join('')}
+        </div>
       </div>`
     : '';
-  return `<a href="${escapeHtml(anaUrl)}" class="tp-pop-card-link" title="點擊前往 ${escapeHtml(m.code)} 基本面與展望分頁">
+
+  const unpricedRefs = Array.isArray(meta.allProviderRefs)
+    ? meta.allProviderRefs.filter((r) => !r.hasAnyPrice)
+    : [];
+  const unpricedNoteHtml = unpricedRefs.length > 0
+    ? `<div class="text-[10px] text-slate-400 pt-1">另有 ${unpricedRefs.map((r) => `${r.icon} ${escapeHtml(r.shortLabel)}`).join('、')} 本次未設量化目標價</div>`
+    : '';
+  const showAlts =
+    (Array.isArray(meta.alternatives) &&
+      meta.alternatives.length > 0 &&
+      (meta.alternatives.length > 1 || meta.alternatives[0].provider !== meta.sourceKey)) ||
+    unpricedRefs.length > 0;
+  const altsHtml = showAlts
+    ? `<div class="tp-pop-alts">
+        <div class="tp-pop-alts-title">「基本面與展望」分頁已存目標價對照（點按鈕直接切換）</div>
+        ${meta.alternatives
+          .map((alt) => {
+            const altPills = alt.horizonTargets
+              ? HORIZON_KEYS.filter((hk) => alt.horizonTargets[hk] && Number(alt.horizonTargets[hk].price) > 0)
+                  .map((hk) => {
+                    const isCombo = alt.isActive && meta.horizonKey === hk;
+                    return `<button type="button" class="tp-pop-alt-pill${isCombo ? ' is-active' : ''}" data-tp-pick-code="${escapeHtml(m.code)}" data-tp-pick-prov="${escapeHtml(alt.provider)}" data-tp-pick-h="${hk}">${HORIZON_META[hk].shortLabel} $${fmtNum(alt.horizonTargets[hk].price, 1)}${isCombo ? ' ✓' : ''}</button>`;
+                  })
+                  .join('')
+              : `<button type="button" class="tp-pop-alt-pill${alt.isActive ? ' is-active' : ''}" data-tp-pick-code="${escapeHtml(m.code)}" data-tp-pick-prov="${escapeHtml(alt.provider)}" data-tp-pick-h="legacy">單價 $${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' ✓' : ''}</button>`;
+            return `<div class="tp-pop-alt-item">
+              <div class="tp-pop-alt-head">
+                <span class="font-medium">${alt.icon} ${escapeHtml(alt.modelTag || alt.shortLabel)}${alt.updatedAt ? ` <span class="tp-pop-alt-ts font-mono">${escapeHtml(alt.updatedAt)}</span>` : ''}${alt.isLegacy ? ' <span class="text-[10px] text-amber-400">舊格式相容</span>' : ''}</span>
+                ${alt.isActive ? '<span class="tp-pop-active-tag">目前來源</span>' : ''}
+              </div>
+              <div class="tp-pop-alt-pills">${altPills}</div>
+              <div class="tp-pop-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>
+            </div>`;
+          })
+          .join('')}
+        ${unpricedNoteHtml}
+      </div>`
+    : '';
+
+  return `<div class="tp-pop-card">
     <div class="tp-pop-header">
-      <div class="font-semibold">目標價 $${fmtNum(m.targetPrice, 1)}（${escapeHtml(m.code)} ${escapeHtml(m.name)}）</div>
+      <div class="font-semibold">目標價 $${fmtNum(effTarget, 1)}（${escapeHtml(m.code)} ${escapeHtml(m.name)}）</div>
       <div class="flex flex-wrap items-center gap-1.5 mt-1">
         <span class="tp-origin-badge ${meta.badgeClass}">${meta.icon} ${escapeHtml(meta.label)}</span>
-        ${meta.modelTag && meta.modelTag !== meta.label ? `<span class="text-[10px] opacity-75">${escapeHtml(meta.modelTag)}</span>` : ''}
+        ${meta.horizonLabel ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">${escapeHtml(meta.horizonLabel)}</span>` : ''}
         ${meta.updatedAt ? `<span class="text-[10px] opacity-70 font-mono">${escapeHtml(meta.updatedAt)}</span>` : ''}
       </div>
     </div>
     <div class="tp-pop-scope-note">${escapeHtml(scopeNote)}</div>
     <div class="tp-pop-status ${isHit ? 'rise-text' : ''}">${escapeHtml(statusLine)}</div>
+    ${horizonPickerHtml}
     <div class="tp-pop-basis-wrap">
       <div class="tp-pop-section-title">計算依據</div>
       <div class="tp-pop-basis">${escapeHtml(meta.basis)}</div>
     </div>
     ${altsHtml}
-    <div class="tp-pop-cta">📝 點擊此卡片直接前往「基本面與展望」切換來源或修改目標價 →</div>
-  </a>`;
+    <a href="${escapeHtml(anaUrl)}" class="tp-pop-cta" title="點擊前往 ${escapeHtml(m.code)} 基本面與展望分頁">📝 前往「基本面與展望」完整檢視或手動修改目標價 →</a>
+  </div>`;
 }
 
 function hideHelpPopover() {
@@ -964,6 +1131,20 @@ function bindHelpTipPopover() {
     hideHelpPopover();
   });
   document.addEventListener('click', (e) => {
+    const pickBtn = e.target.closest?.('[data-tp-pick-code]');
+    if (pickBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const pickCode = pickBtn.dataset.tpPickCode;
+      const pickProv = pickBtn.dataset.tpPickProv || '';
+      const pickH = pickBtn.dataset.tpPickH || '';
+      applyTargetChoiceFromPopover(pickCode, pickProv, pickH);
+      const pop = document.getElementById('floatingHelpPopover');
+      if (pop && activeHelpTipAnchor) {
+        pop.innerHTML = buildTargetOriginPopoverHtml(pickCode);
+      }
+      return;
+    }
     const btn = e.target.closest?.(tipSelector);
     if (btn) {
       e.preventDefault();

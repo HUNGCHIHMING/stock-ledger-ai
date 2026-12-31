@@ -483,6 +483,43 @@ async function runPartB() {
       testOllamaDisabled: true,
       clearAllDisabled: true,
     }, `Demo mode key modal controls not properly locked: ${JSON.stringify(lockState)}`);
+    // 驗證金庫管理與備份還原彈窗在 Demo 模式下鎖定且零 localStorage 寫入
+    await cdp.evalJS(`(() => { window.TWStockVault?.openManagerModal?.(); })()`);
+    const mgrModalOk = await waitForPage(cdp, `Boolean(document.getElementById('twVaultManagerModal') && !document.getElementById('twVaultManagerModal').classList.contains('hidden'))`, 4000);
+    assert(mgrModalOk, 'twVaultManagerModal did not open in demo mode');
+    const mgrLock = await cdp.evalJS(`(() => ({
+      noticeVisible: !document.getElementById('twVaultDemoLockNotice')?.classList?.contains('hidden'),
+      oldPwdDisabled: Boolean(document.getElementById('twVaultOldPwd')?.disabled),
+      bindDisabled: Boolean(document.getElementById('twVaultBtnBindAutoBackup')?.disabled),
+      exportEncDisabled: Boolean(document.getElementById('twVaultBtnExportEnc')?.disabled),
+      lsLen: localStorage.length,
+    }))()`);
+    assert.deepEqual(mgrLock, {
+      noticeVisible: true,
+      oldPwdDisabled: true,
+      bindDisabled: true,
+      exportEncDisabled: true,
+      lsLen: 0,
+    }, `Demo vault manager not properly locked or wrote localStorage: ${JSON.stringify(mgrLock)}`);
+    await cdp.evalJS(`window.TWStockVault?.closeManagerModal?.()`);
+
+    await cdp.evalJS(`(() => { window.TWStock?.Dock?.openSettings?.('backup'); })()`);
+    const bkpModalOk = await waitForPage(cdp, `Boolean(document.getElementById('twDockBackupModal') && !document.getElementById('twDockBackupModal').classList.contains('hidden'))`, 4000);
+    assert(bkpModalOk, 'twDockBackupModal did not open in demo mode');
+    const bkpLock = await cdp.evalJS(`(() => ({
+      warnBadge: Boolean(document.querySelector('#twDockBackupModal .dock-safe-badge.is-demo-warn')),
+      encDisabled: Boolean(document.getElementById('twDockBtnExportEnc')?.disabled),
+      restoreDisabled: Boolean(document.getElementById('twDockInputRestoreJson')?.disabled),
+      lsLen: localStorage.length,
+    }))()`);
+    assert.deepEqual(bkpLock, {
+      warnBadge: true,
+      encDisabled: true,
+      restoreDisabled: true,
+      lsLen: 0,
+    }, `Demo backup modal not properly locked or wrote localStorage: ${JSON.stringify(bkpLock)}`);
+    await cdp.evalJS(`document.querySelector('[data-dock-close="twDockBackupModal"]')?.click()`);
+
     // 切換到 Ollama 確認仍 0 外部請求
     await cdp.evalJS(`(() => { const s = document.getElementById('cfgProvider'); if (s) { s.value = 'ollama'; s.dispatchEvent(new Event('change')); } })()`);
     await sleep(200);
@@ -501,7 +538,12 @@ async function runPartB() {
     const guideOk = await waitForPage(cdp, `Boolean(document.getElementById('twDemoTopBar') && document.getElementById('guideStepsList')?.children?.length > 0)`);
     assert(guideOk, 'guide.html did not render demo banner and guide steps');
 
-    // 最終嚴格檢查：0 外部請求、0 HTTP >= 400、0 JS 例外、0 console error
+    // 最終嚴格檢查：4 頁 CSP 全數收斂為 connect-src 'none'、0 外部請求、0 HTTP >= 400、0 JS 例外、0 console error
+    for (const pg of ['index.html', 'stock.html', 'analysis.html', 'guide.html']) {
+      const html = fs.readFileSync(path.join(siteDir, pg), 'utf8');
+      assert(html.includes("connect-src 'none';"), `${pg} in dist/demo-site must enforce connect-src 'none';`);
+      assert(html.includes('data-demo="1"'), `${pg} in dist/demo-site must carry data-demo="1"`);
+    }
     assert.deepEqual(externalRequests, [], `Demo mode made unexpected external requests: ${JSON.stringify(externalRequests)}`);
     assert.deepEqual(badRequests, [], `Demo mode encountered HTTP >= 400 responses: ${JSON.stringify(badRequests)}`);
     assert.deepEqual(pageErrors, [], `Demo mode had uncaught page errors: ${JSON.stringify(pageErrors)}`);

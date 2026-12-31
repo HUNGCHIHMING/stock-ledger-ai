@@ -486,8 +486,28 @@ export function createSettingsModals({ rootPrefix = '', getPageHooks = () => ({}
       `;
     }
 
+    const isDemo = Boolean(bkpStatus.isDemo || (globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === 'function' && globalThis.TWStockDemo.isActive()));
+    const safeBadge = document.querySelector('#twDockBackupModal .dock-safe-badge');
+    if (safeBadge) {
+      if (isDemo) {
+        safeBadge.classList.add('is-demo-warn');
+        safeBadge.textContent = '⚠ 目前為公開示範環境（明文暫存於分頁 sessionStorage，關閉分頁即清除），請勿匯入真實個人帳務';
+      } else {
+        safeBadge.classList.remove('is-demo-warn');
+        safeBadge.textContent = '🔒 純本機加密處理，所有備份與匯出皆不會上傳至任何伺服器';
+      }
+    }
+    const restoreInp = document.getElementById('twDockInputRestoreJson');
+    const restoreLbl = restoreInp ? restoreInp.closest('label') : null;
+    if (restoreInp) restoreInp.disabled = isDemo;
+    if (restoreLbl) {
+      restoreLbl.classList.toggle('opacity-50', isDemo);
+      restoreLbl.classList.toggle('pointer-events-none', isDemo);
+      restoreLbl.title = isDemo ? '線上示範環境停用備份還原，避免誤上傳真實個人帳務' : '';
+    }
+
     const encBtn = document.getElementById('twDockBtnExportEnc');
-    if (encBtn) encBtn.disabled = !unlocked || typeof v?.exportEncryptedBackup !== 'function';
+    if (encBtn) encBtn.disabled = isDemo || !unlocked || typeof v?.exportEncryptedBackup !== 'function';
 
     const autoEnabled = Boolean(bkpStatus.autoBackupEnabled);
     const needsPerm = Boolean(bkpStatus.autoBackupNeedsPerm);
@@ -508,30 +528,34 @@ export function createSettingsModals({ rootPrefix = '', getPageHooks = () => ({}
     const bindBtn = document.getElementById('twDockBtnBindAutoBackup');
     if (bindBtn) {
       bindBtn.textContent = autoEnabled ? '🔗 更換綁定檔' : '🔗 綁定自動同步檔';
-      bindBtn.disabled = !unlocked || !hasFileApi || typeof v?.bindAutoBackupFile !== 'function';
-      bindBtn.title = hasFileApi
-        ? '選擇本機或雲端同步資料夾內的 .vault.enc 檔'
-        : '此瀏覽器不支援直接覆寫檔案，請使用一鍵下載 .vault.enc';
+      bindBtn.disabled = isDemo || !unlocked || !hasFileApi || typeof v?.bindAutoBackupFile !== 'function';
+      bindBtn.title = isDemo
+        ? '線上示範環境已停用自動同步綁定'
+        : hasFileApi
+          ? '選擇本機或雲端同步資料夾內的 .vault.enc 檔'
+          : '此瀏覽器不支援直接覆寫檔案，請使用一鍵下載 .vault.enc';
     }
     const reauthBtn = document.getElementById('twDockBtnReauthAutoBackup');
     if (reauthBtn) {
-      reauthBtn.classList.toggle('hidden', !(autoEnabled && needsPerm));
-      reauthBtn.disabled = !unlocked || typeof v?.reauthAutoBackup !== 'function';
+      reauthBtn.classList.toggle('hidden', isDemo || !(autoEnabled && needsPerm));
+      reauthBtn.disabled = isDemo || !unlocked || typeof v?.reauthAutoBackup !== 'function';
     }
     const syncNowBtn = document.getElementById('twDockBtnSyncAutoBackupNow');
     if (syncNowBtn) {
-      syncNowBtn.classList.toggle('hidden', !autoEnabled);
-      syncNowBtn.disabled = !unlocked || typeof v?.syncAutoBackupNow !== 'function';
+      syncNowBtn.classList.toggle('hidden', isDemo || !autoEnabled);
+      syncNowBtn.disabled = isDemo || !unlocked || typeof v?.syncAutoBackupNow !== 'function';
     }
     const unbindBtn = document.getElementById('twDockBtnUnbindAutoBackup');
     if (unbindBtn) {
-      unbindBtn.classList.toggle('hidden', !autoEnabled);
-      unbindBtn.disabled = !unlocked || typeof v?.unbindAutoBackup !== 'function';
+      unbindBtn.classList.toggle('hidden', isDemo || !autoEnabled);
+      unbindBtn.disabled = isDemo || !unlocked || typeof v?.unbindAutoBackup !== 'function';
     }
 
     const hint = document.getElementById('twDockSyncPathHint');
     if (hint) {
-      if (autoEnabled) {
+      if (isDemo) {
+        hint.textContent = '線上示範環境已停用 .vault.enc 加密備份、自動同步與備份提醒（下載離線正式版後即可使用完整加密備份）。';
+      } else if (autoEnabled) {
         const errSuffix = bkpStatus.autoBackupLastErr ? ` — ${bkpStatus.autoBackupLastErr}` : '';
         hint.textContent = `目前自動同步目標檔：${bkpStatus.autoBackupFileName || '.vault.enc'}${needsPerm ? '（待重新授權）' : '（同步中）'}${errSuffix}`;
       } else if (!hasFileApi) {
@@ -550,7 +574,18 @@ export function createSettingsModals({ rootPrefix = '', getPageHooks = () => ({}
     const remindDisabled = Boolean(bkpStatus.remindDisabled);
     if (disChk) disChk.checked = remindDisabled;
     if (ackChk) ackChk.checked = remindDisabled;
-    syncDockRemindControls();
+    if (isDemo) {
+      if (disChk) disChk.disabled = true;
+      if (ackChk) ackChk.disabled = true;
+      if (daysInp) daysInp.disabled = true;
+      if (chgInp) chgInp.disabled = true;
+      const savePrefsBtn = document.getElementById('twDockBtnSaveBackupPrefs');
+      if (savePrefsBtn) savePrefsBtn.disabled = true;
+    } else {
+      if (disChk) disChk.disabled = false;
+      if (ackChk) ackChk.disabled = false;
+      syncDockRemindControls();
+    }
   }
 
   function refreshStyleModal() {

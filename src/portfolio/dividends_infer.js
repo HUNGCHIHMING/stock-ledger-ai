@@ -1,5 +1,5 @@
 import { escapeHtml, todayLocalISO } from '../shared/format.js';
-import { createPositionMachine, sortTransactionsChronological, parseISODays } from './engine.js';
+import { createPositionMachine, isEtfCategory, sortTransactionsChronological, parseISODays } from './engine.js';
 import { shiftIsoDate } from './nav_backfill.js';
 import { fetchWithTimeout } from './prices.js';
 
@@ -84,7 +84,7 @@ export function inferHistoricalDividends(appData, divRecordsByCode = {}, options
     if (!firstTrade || !firstTrade.date) continue;
 
     const stock = stockMap.get(code) || { code, name: txs[0].name || code, category: code.startsWith('00') ? 'ETF' : '個股', market: 'TWSE' };
-    const isEtf = stock.category === 'ETF' || code.startsWith('00');
+    const isEtf = isEtfCategory(stock.category, code);
 
     const rawDivs = divRecordsByCode[code] || (stock.dividendInfo && stock.dividendInfo.history) || [];
     const divEvents = normalizeDividendEvents(rawDivs, code).filter(
@@ -512,7 +512,7 @@ export function createDividendInferController(ctx) {
       const st = stockMap.get(it.code);
       if (st) {
         if (!st.dividendInfo) {
-          st.dividendInfo = { frequency: st.category === 'ETF' ? '季配/半年配' : '年配', nextDividend: { status: '待公告' }, history: [], updatedAt: todayLocalISO() };
+          st.dividendInfo = { frequency: isEtfCategory(st.category, st.code) ? '季配/半年配' : '年配', nextDividend: { status: '待公告' }, history: [], updatedAt: todayLocalISO() };
         }
         const existsHist = (st.dividendInfo.history || []).some((h) => h.exDate === it.exDate);
         if (!existsHist) {

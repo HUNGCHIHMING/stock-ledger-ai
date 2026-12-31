@@ -65,11 +65,15 @@ export function createPageGuideController(config = {}) {
 
     const pop = ensurePopover();
     const lines = Array.isArray(entry.formulaLines) ? entry.formulaLines : [];
-    const formulaHtml = lines.length
-      ? `<div class="tw-guide-formula-box">${lines
-          .map((line) => `<div class="tw-guide-formula-line">${escapeHtml(line)}</div>`)
-          .join('')}</div>`
+    const mathBlockHtml = entry.formulaMathHtml
+      ? `<div class="tw-guide-math-box">${entry.formulaMathHtml}</div>`
       : '';
+    const formulaHtml =
+      mathBlockHtml || lines.length
+        ? `<div class="tw-guide-formula-box">${mathBlockHtml}${lines
+            .map((line) => `<div class="tw-guide-formula-line">${escapeHtml(line)}</div>`)
+            .join('')}</div>`
+        : '';
     const tipHtml = entry.tip ? `<div class="tw-guide-tip">💡 ${escapeHtml(entry.tip)}</div>` : '';
 
     pop.innerHTML =

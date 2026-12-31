@@ -1,9 +1,9 @@
 /*! stock-ledger-ai | Copyright 2026 Alan | Apache-2.0 */
 (() => {
   // src/shared/version.js
-  var APP_VERSION = "v1.1.1";
-  var APP_VERSION_NUM = "1.1.1";
-  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
+  var APP_VERSION = "v1.2.0";
+  var APP_VERSION_NUM = "1.2.0";
+  var APP_BUILD_DATE = "2026-12-31" ? "2026-12-31" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -87,7 +87,37 @@
   function showGlobalErrorBanner(message, detail = "") {
     mountErrorBanner(message, detail);
   }
+  var frameGuardInstalled = false;
+  function installFrameGuard() {
+    if (frameGuardInstalled || typeof globalThis.window === "undefined" || typeof document === "undefined") return;
+    let isFramed = false;
+    try {
+      isFramed = globalThis.window.top !== globalThis.window.self;
+    } catch (_) {
+      isFramed = true;
+    }
+    if (!isFramed) return;
+    frameGuardInstalled = true;
+    const mountGuard = () => {
+      if (!document.body || document.getElementById("twFrameGuardOverlay")) return;
+      const overlay = document.createElement("div");
+      overlay.id = "twFrameGuardOverlay";
+      overlay.className = "frame-guard-overlay";
+      overlay.setAttribute("role", "alertdialog");
+      overlay.setAttribute("aria-modal", "true");
+      const href = String(globalThis.location?.href || "");
+      const safeHref = /^https?:|^file:/i.test(href) ? href : "#";
+      overlay.innerHTML = `<div class="frame-guard-card"><div class="frame-guard-title">🛡 資安防護：禁止於外部框架內嵌執行</div><p class="frame-guard-desc">偵測到本頁面正被嵌入於 iframe 框架中。為避免點擊劫持（Clickjacking）風險，請於獨立分頁開啟使用。</p><a class="frame-guard-btn" href="${safeHref.replace(/"/g, "&quot;")}" target="_top" rel="noopener noreferrer">於獨立視窗開啟</a></div>`;
+      document.body.appendChild(overlay);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", mountGuard, { once: true });
+    } else {
+      mountGuard();
+    }
+  }
   function installGlobalErrorBanner() {
+    installFrameGuard();
     if (globalErrorInstalled || typeof globalThis.addEventListener !== "function") return;
     globalErrorInstalled = true;
     if (typeof document !== "undefined" && document.readyState === "loading") {
@@ -168,7 +198,7 @@
       title: "新增／匯入持股、跨平台匯出與更新收盤價腳本",
       description: "可手動單筆登錄、透過多種試算表格式批次匯入，亦可一鍵匯出跨作業系統通用格式（Excel / ODS / CSV / JSON / Markdown）。",
       bullets: [
-        "手動單筆新增：在持股帳務總管切換至「新增交易與每月繳款」分頁（快捷鍵 N），選擇「單筆新增」即可登錄買進、賣出、融資買賣、現金償還、融券賣買、配息與配股，自動試算手續費、證交稅與淨現金流。",
+        "手動單筆新增：在持股帳務總管切換至「新增交易與每月繳款」分頁（快捷鍵 N），選擇「單筆新增」即可登錄買進、賣出、融資買賣、現金償還、融券賣買、配息與配股，自動試算手續費、證交稅（含債券 ETF 免稅延至 2036/12/31、主動式債券 ETF 2027/1/1 起免稅、槓反不適用）與淨現金流。",
         "批次試算表匯入：支援 Excel（.xlsx / .xls）、LibreOffice（.ods）、Apple Numbers（.numbers）、CSV、TSV 與 JSON（含本系統 twstock_full_v2 完整 JSON 備份）；讀取多工作表檔案時會自動偵測「交易明細」或「當沖紀錄」分頁。",
         "跨平台匯出與匯回：.xlsx 與 .ods 可選擇同步為每檔個股建立獨立交易分頁，並含「研究筆記」與「自選清單」工作表；交易 CSV 與研究筆記 CSV 皆自動附加 UTF-8 BOM（Mac Numbers / Windows Excel / Google Sheets 開啟中文不亂碼）；Markdown（.md）為純閱讀歸檔格式（唯讀），適合放進 Obsidian / Notion 查閱。",
         "「設定 → 備份 / 匯出 → 還原備份」支援匯入完整 .json 備份、研究筆記 .csv，或本系統匯出之 .xlsx / .ods（會自動讀取並比對研究筆記與自選清單差異）；交易明細 CSV 請改至持股頁「新增交易 → 批次匯入」。",
@@ -183,7 +213,7 @@
       title: "AI 看盤與金鑰設定（支援免金鑰模式）",
       description: "可自備 Google Gemini、OpenAI、Anthropic API Key 或連線本機 Ollama 模型，也可以完全免金鑰使用。",
       bullets: [
-        "免 Key 方式一：「本機快速診斷」直接依據技術指標與財報規則於瀏覽器離線計算；看盤分析的四個 AI 分頁（個股技術面／財報［ETF 略過］／基本面展望與大盤戰情室）在每日更新行情、手動重新抓取或新加入個股／自選時也會自動靜默執行（保留既有雲端 AI 結果與手寫研究筆記，不增加未備份提醒次數）。",
+        "免 Key 方式一：「本機快速診斷」直接依據技術指標與財報規則於瀏覽器離線計算，並一次產出短／中／長期三期趨勢評估與關鍵價位；看盤分析的四個 AI 分頁（個股技術面／財報［ETF 略過］／基本面展望與大盤戰情室）在每日更新行情、手動重新抓取或新加入個股／自選時也會自動靜默執行（保留既有雲端 AI 結果與手寫研究筆記，不增加未備份提醒次數）。",
         "免 Key 方式二：「免費網頁 AI 對話貼回」一鍵複製系統整理的資料提問，貼至網頁版 AI 後再貼回報告解析儲存。",
         "所有 API Key 僅加密存放於您的本機金庫中，不會透過任何中介伺服器轉發。"
       ],
@@ -590,8 +620,8 @@
       title: "股票總表：篩選排序與除權息推算",
       subtitle: "集中管理所有現股、融資融券與已出清標的。",
       callouts: [
-        { num: "1", title: "持股篩選與即時搜尋", desc: "可切換「僅看目前持股」或顯示全部歷史標的，並支援代號、名稱與筆記關鍵字篩選。" },
-        { num: "2", title: "個股績效與提醒標籤", desc: "自動同步看盤頁「基本面與展望」目標價並顯示來源膠囊（本機／AI／手動／舊資料），點擊來源卡片可檢視算式、雙源對照並直達該股基本面與展望頁；點擊列中其餘位置開啟右側明細抽屜。" },
+        { num: "1", title: "持股篩選、目標價視角與即時搜尋", desc: "可切換「僅看目前持股」或顯示全部歷史標的，切換目標價視角（各股設定／看短／看中／看長），並支援代號、名稱與筆記關鍵字篩選。" },
+        { num: "2", title: "目標價與趨勢及表尾小計", desc: "自動同步看盤頁「基本面與展望」短／中／長目標價並僅顯示目前採用來源（點開彈窗可直接切換來源與週期、檢視算式），附三期迷你多空燈號與表尾淨值加權空間小計；點擊列中其餘位置開啟右側明細抽屜。" },
         { num: "3", title: "除權息自動推算", desc: "比對歷年除權息紀錄與當下持股數，快速補齊漏記的現金股利與股票股利。" }
       ]
     },

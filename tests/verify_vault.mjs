@@ -10,6 +10,7 @@ import {
 import {
   encryptPayload,
   decryptEnvelopeWithKey,
+  decompressBytes,
   deriveRawKeyBytes,
   importAesKeyNonExtractable,
   validateKdfIterations,
@@ -620,9 +621,53 @@ try {
     assert.strictEqual(decoded.v, 1);
     assert.deepStrictEqual(decoded.store, v1Store, 'Legacy v1.0.0 .vault.enc envelope (v:1, no AAD, no comp) must decrypt losslessly');
 
+    // v3 信封（含救援金鑰）若被篡改 recovery.wk / iv / iter，GCM AAD 驗證必須拒絕解密
+    const recWrapSample = {
+      v: 2,
+      iter: 200000,
+      salt: bytesToB64(new Uint8Array(16).fill(0x55)),
+      iv: bytesToB64(new Uint8Array(12).fill(0x66)),
+      wk: bytesToB64(new Uint8Array(48).fill(0x77)),
+      hint: 'ABCD',
+    };
+    const v3Env = await encryptPayload(vKey, { v: 1, store: v1Store }, legacySaltB64, legacyIter, recWrapSample);
+    assert.strictEqual(v3Env.v, 3, 'New envelopes must be version 3');
+    const v3Dec = await decryptEnvelopeWithKey(vKey, v3Env);
+    assert.deepStrictEqual(v3Dec.store, v1Store, 'Valid v3 envelope must decrypt losslessly');
+
+    for (const field of ['wk', 'iv', 'iter']) {
+      const badRec = { ...recWrapSample };
+      badRec[field] = field === 'iter' ? 200001 : bytesToB64(new Uint8Array(field === 'iv' ? 12 : 48).fill(0x99));
+      const tamperedV3 = { ...v3Env, recovery: badRec };
+      let rejected = false;
+      try {
+        await decryptEnvelopeWithKey(vKey, tamperedV3);
+      } catch (_) {
+        rejected = true;
+      }
+      assert.strictEqual(rejected, true, `Tampered v3 envelope recovery.${field} must fail GCM AAD authentication`);
+    }
+
     // v2 信封若被移除 comp 欄位，GCM AAD 驗證必須拒絕解密
-    const v2Env = await encryptPayload(vKey, { v: 1, store: v1Store }, legacySaltB64, legacyIter, null);
-    const tamperedV2 = { ...v2Env };
+    const v2Aad = new TextEncoder().encode(
+      `TWSTOCK_VAULT_V1|v=2|comp=none|kdf=PBKDF2-SHA256|iter=${legacyIter}|salt=${legacySaltB64}|rec=2:${recWrapSample.salt}:${recWrapSample.hint}`
+    );
+    const v2CtBuf = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: legacyIv, additionalData: v2Aad }, vKey, legacyPt);
+    const v2CompatEnv = {
+      magic: 'TWSTOCK_VAULT_V1',
+      v: 2,
+      comp: 'none',
+      kdf: 'PBKDF2-SHA256',
+      iter: legacyIter,
+      salt: legacySaltB64,
+      iv: bytesToB64(legacyIv),
+      ct: bytesToB64(new Uint8Array(v2CtBuf)),
+      recovery: recWrapSample,
+    };
+    const v2CompatDec = await decryptEnvelopeWithKey(vKey, v2CompatEnv);
+    assert.deepStrictEqual(v2CompatDec.store, v1Store, 'Legacy v2 envelope must remain readable');
+
+    const tamperedV2 = { ...v3Env };
     delete tamperedV2.comp;
     let tamperRejected = false;
     try {
@@ -630,10 +675,39 @@ try {
     } catch (_) {
       tamperRejected = true;
     }
-    assert.strictEqual(tamperRejected, true, 'Tampered v2 envelope missing comp must fail GCM AAD authentication');
+    assert.strictEqual(tamperRejected, true, 'Tampered envelope missing comp must fail GCM AAD authentication');
+
+    // Gzip 解壓縮安全上限（超過 64 MB 必須中止）
+    const oversizedBuf = new Uint8Array(64 * 1024 * 1024 + 1024);
+    let overRawRejected = false;
+    try {
+      await decompressBytes(oversizedBuf, 'none');
+    } catch (e) {
+      overRawRejected = String(e.message || '').includes('64 MB');
+    }
+    assert.strictEqual(overRawRejected, true, 'Oversized uncompressed payload (>64MB) must be rejected');
+
+    if (typeof globalThis.CompressionStream === 'function' && typeof globalThis.DecompressionStream === 'function') {
+      const cs = new globalThis.CompressionStream('gzip');
+      const writer = cs.writable.getWriter();
+      const chunk = new Uint8Array(1024 * 1024); // 1 MB zeros
+      const writeAll = (async () => {
+        for (let i = 0; i < 66; i++) await writer.write(chunk);
+        await writer.close();
+      })();
+      const gzBuf = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+      await writeAll;
+      let overGzRejected = false;
+      try {
+        await decompressBytes(gzBuf, 'gzip');
+      } catch (e) {
+        overGzRejected = String(e.message || '').includes('64 MB');
+      }
+      assert.strictEqual(overGzRejected, true, 'Oversized gzip bomb payload (>64MB decompressed) must be rejected');
+    }
   }
 
-  console.log('verify_vault PASSED: patchMeta merge, markBackupCompleted perm preservation, probe/reauth state machine, cross-tab idle timer, onboarding gating, silent setItem, remindDisabled warning ack, password strength & v1.0.0 envelope compat');
+  console.log('verify_vault PASSED: patchMeta merge, markBackupCompleted perm preservation, probe/reauth state machine, cross-tab idle timer, onboarding gating, silent setItem, remindDisabled warning ack, password strength & v1/v2/v3 envelope compat');
 } finally {
   globalThis.localStorage = origLocalStorage;
   globalThis.sessionStorage = origSessionStorage;

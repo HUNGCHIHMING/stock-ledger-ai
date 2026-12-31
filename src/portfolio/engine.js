@@ -80,6 +80,133 @@ export function estimateMarginRepayFifo(marginLots, shares, sellDateISO, overrid
   };
 }
 
+export const BOND_ETF_EXEMPT_END = '2036-12-31';
+export const ACTIVE_BOND_ETF_EXEMPT_START = '2027-01-01';
+
+export function isEtfCategory(category = '', code = '') {
+  const cat = String(category || '').trim().toUpperCase();
+  const c = String(code || '').trim().toUpperCase();
+  return cat.includes('ETF') || c.startsWith('00');
+}
+
+export function inferDefaultCategoryByCode(code = '') {
+  const c = String(code || '').trim().toUpperCase();
+  if (/^00\d{3,4}[LR]$/.test(c)) return '槓反ETF';
+  if (/^00\d{3,4}D$/.test(c)) return '主動債券ETF';
+  if (/^00\d{3,4}B$/.test(c)) return '債券ETF';
+  if (c.startsWith('00')) return 'ETF';
+  return '個股';
+}
+
+export function classifyTwTaxInstrument({ code = '', name = '', category = '' } = {}) {
+  const c = String(code || '').trim().toUpperCase();
+  const n = String(name || '').trim();
+  const cat = String(category || '').trim();
+  const combined = `${cat} ${n}`;
+  const isEtf = isEtfCategory(cat, c);
+
+  // 1. 優先排除槓桿型／反向型（含美債正2 00680L、美債反1 00681R），法規不適用免徵證交稅
+  if (/^00\d{3,4}[LR]$/.test(c) || cat === '槓反ETF' || /(正\s*2|反\s*1|槓桿|反向)/i.test(combined)) {
+    return 'leveraged_etf';
+  }
+
+  // 2. 主動式債券 ETF（如 00980D）
+  const isConvertibleOrBalanced = /(可轉債|平衡|多重資產|股債)/i.test(combined);
+  const hasBondKeyword = /(債|美債|公債|投資級|非投等|金融債|公司債|市政債|短債|長債|國庫券)/i.test(combined);
+  if (
+    /^00\d{3,4}D$/.test(c) ||
+    cat === '主動債券ETF' ||
+    (isEtf && /主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced)
+  ) {
+    return 'active_bond_etf';
+  }
+
+  // 3. 公司債、金融債與被動式債券 ETF（如 00679B、00937B）
+  if (
+    /^00\d{3,4}B$/.test(c) ||
+    /^(債券ETF|公司債|金融債|債券|公司債\/金融債)$/i.test(cat) ||
+    (isEtf && !/主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced)
+  ) {
+    return 'bond_etf';
+  }
+
+  // 4. 一般 ETF（含主動式股票 ETF 0098xA、市值型、高股息等）
+  if (isEtf) {
+    return 'etf';
+  }
+
+  return 'stock';
+}
+
+export function resolveTwSecuritiesTaxRate({
+  code = '',
+  name = '',
+  category = '個股',
+  tradeDate = '',
+  isDayTrade = false,
+  creditSell = false,
+} = {}) {
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tradeDate || '').trim())
+    ? String(tradeDate).trim()
+    : todayLocalISO();
+  const kind = classifyTwTaxInstrument({ code, name, category });
+
+  if (kind === 'leveraged_etf') {
+    return {
+      rate: 0.001,
+      kind,
+      reason: '槓桿／反向 ETF 不適用免稅（0.1%）',
+    };
+  }
+  if (kind === 'active_bond_etf') {
+    if (dateStr >= ACTIVE_BOND_ETF_EXEMPT_START && dateStr <= BOND_ETF_EXEMPT_END) {
+      return {
+        rate: 0,
+        kind,
+        reason: '主動式債券 ETF 2027/1/1～2036/12/31 免徵證交稅（0%）',
+      };
+    }
+    return {
+      rate: 0.001,
+      kind,
+      reason: '主動式債券 ETF（2026/12/31 前或屆期後課 0.1%）',
+    };
+  }
+  if (kind === 'bond_etf') {
+    if (dateStr <= BOND_ETF_EXEMPT_END) {
+      return {
+        rate: 0,
+        kind,
+        reason: '公司債／金融債／被動式債券 ETF 免徵證交稅至 2036/12/31（0%）',
+      };
+    }
+    return {
+      rate: 0.001,
+      kind,
+      reason: '債券 ETF 免稅期後適用 0.1%',
+    };
+  }
+  if (kind === 'etf') {
+    return {
+      rate: 0.001,
+      kind,
+      reason: '一般 ETF 固定 0.1%（不因當沖升至 0.15%）',
+    };
+  }
+  if (isDayTrade && !creditSell) {
+    return {
+      rate: 0.0015,
+      kind,
+      reason: '個股現股當沖減半稅率 0.15%',
+    };
+  }
+  return {
+    rate: 0.003,
+    kind,
+    reason: creditSell ? '信用賣出固定 0.3%' : '一般個股證交稅 0.3%',
+  };
+}
+
 // 台股交割實務：折扣後手續費與證交稅皆角以下無條件捨去至整數元（+1e-9 防浮點誤差誤削）
 function calcTwFee(gross, disc, minF) {
   const feeBefore = gross * 0.001425;
@@ -94,6 +221,9 @@ function calcTwTax(gross, taxRate) {
 export function calcTradeFees(params) {
   const {
     type = '買進',
+    code = '',
+    name = '',
+    date = '',
     price = 0,
     shares = 0,
     discount = 0.18,
@@ -118,15 +248,24 @@ export function calcTradeFees(params) {
   const sh = Number(shares) || 0;
   const disc = Number(discount) > 0 ? Number(discount) : 0.18;
   const minF = Number(minFee) >= 0 ? Number(minFee) : 20;
-  const isEtf = category === 'ETF';
 
   if (type === '買進' || type === '賣出') {
     const gross = p * sh;
     const { feeBefore, fee } = calcTwFee(gross, disc, minF);
     let tax = 0;
+    let taxRate = 0;
+    let taxRateReason = '';
     if (type === '賣出' && gross > 0) {
-      // 台股法規：ETF 證交稅固定 0.1%（不因勾選當沖而升高至 0.15%）；一般個股當沖減半 0.15%、非當沖 0.3%
-      const taxRate = isEtf ? 0.001 : (isDayTrade ? 0.0015 : 0.003);
+      const taxMeta = resolveTwSecuritiesTaxRate({
+        code,
+        name,
+        category,
+        tradeDate: date,
+        isDayTrade,
+        creditSell: false,
+      });
+      taxRate = taxMeta.rate;
+      taxRateReason = taxMeta.reason;
       tax = calcTwTax(gross, taxRate);
     }
     const netCashflow = type === '買進' ? -(gross + fee) : (gross - fee - tax);
@@ -134,6 +273,8 @@ export function calcTradeFees(params) {
       feeBefore,
       fee,
       tax,
+      taxRate,
+      taxRateReason,
       marginLoan: 0,
       shortMargin: 0,
       shortCollateral: 0,
@@ -169,9 +310,15 @@ export function calcTradeFees(params) {
   if (type === '融資賣出') {
     const gross = p * sh;
     const { feeBefore, fee } = calcTwFee(gross, disc, minF);
-    // 資買券賣不適用現股當沖減半，固定 ETF 0.1% / 個股 0.3%
-    const taxRate = isEtf ? 0.001 : 0.003;
-    const tax = calcTwTax(gross, taxRate);
+    const taxMeta = resolveTwSecuritiesTaxRate({
+      code,
+      name,
+      category,
+      tradeDate: date,
+      isDayTrade: false,
+      creditSell: true,
+    });
+    const tax = calcTwTax(gross, taxMeta.rate);
     const repaidLoan = Math.max(0, Number(marginLoan) || 0);
     const intAmt = Math.max(0, Number(interest) || 0);
     const netCashflow = gross - fee - tax - repaidLoan - intAmt;
@@ -179,6 +326,8 @@ export function calcTradeFees(params) {
       feeBefore,
       fee,
       tax,
+      taxRate: taxMeta.rate,
+      taxRateReason: taxMeta.reason,
       marginLoan: repaidLoan,
       shortMargin: 0,
       shortCollateral: 0,
@@ -209,8 +358,15 @@ export function calcTradeFees(params) {
   if (type === '融券賣出') {
     const gross = p * sh;
     const { feeBefore, fee } = calcTwFee(gross, disc, minF);
-    const taxRate = isEtf ? 0.001 : 0.003;
-    const tax = calcTwTax(gross, taxRate);
+    const taxMeta = resolveTwSecuritiesTaxRate({
+      code,
+      name,
+      category,
+      tradeDate: date,
+      isDayTrade: false,
+      creditSell: true,
+    });
+    const tax = calcTwTax(gross, taxMeta.rate);
     const bRate =
       borrowFeeRate !== undefined && borrowFeeRate !== null && borrowFeeRate !== '' && Number.isFinite(Number(borrowFeeRate)) && Number(borrowFeeRate) >= 0
         ? Number(borrowFeeRate)
@@ -228,6 +384,8 @@ export function calcTradeFees(params) {
       feeBefore,
       fee,
       tax,
+      taxRate: taxMeta.rate,
+      taxRateReason: taxMeta.reason,
       marginLoan: 0,
       shortMargin: deposit,
       shortCollateral: collateral,
@@ -718,7 +876,7 @@ export function createPositionMachine(costMethod = 'avg') {
     return Math.round(total);
   }
 
-  function estimateEquityAtPrice(price, isEtf, todayISO = null, feeOpts = null) {
+  function estimateEquityAtPrice(price, stockOrIsEtf, todayISO = null, feeOpts = null) {
     const px = Number(price) || 0;
     const optDisc = feeOpts && Number(feeOpts.discount) > 0 ? Number(feeOpts.discount) : null;
     const optMinF =
@@ -727,7 +885,17 @@ export function createPositionMachine(costMethod = 'avg') {
         : null;
     const effDisc = optDisc ?? (state.lastFeeDiscount > 0 ? state.lastFeeDiscount : 0.18);
     const effMinFee = optMinF ?? (state.lastMinFee !== null && state.lastMinFee >= 0 ? state.lastMinFee : 20);
-    const taxRate = isEtf ? 0.001 : 0.003;
+    const taxRate =
+      stockOrIsEtf && typeof stockOrIsEtf === 'object'
+        ? resolveTwSecuritiesTaxRate({
+            code: stockOrIsEtf.code,
+            name: stockOrIsEtf.name,
+            category: stockOrIsEtf.category,
+            tradeDate: todayISO || todayLocalISO(),
+            isDayTrade: false,
+            creditSell: false,
+          }).rate
+        : (stockOrIsEtf ? 0.001 : 0.003);
 
     let spotGross = 0;
     let spotLiq = 0;
@@ -1058,8 +1226,7 @@ export function calcStockMetrics(stock, stockTxs, stockDayTrades, costMethod, to
   }
 
   const currentPrice = Number(stock.currentPrice) || 0;
-  const isEtf = stock.category === 'ETF' || String(stock.code || '').startsWith('00');
-  const eq = machine.estimateEquityAtPrice(currentPrice, isEtf, todayISO);
+  const eq = machine.estimateEquityAtPrice(currentPrice, stock, todayISO);
   const longShares = st.spotShares + st.marginShares;
   const hasPosition = longShares > 0 || st.shortShares > 0;
 
@@ -1516,13 +1683,19 @@ export function calcNavPeriodDeltas(data, summary, todayISO = todayLocalISO()) {
     for (const m of holdings) {
       const st = stockMap.get(m.code);
       const prevPx = Number(st.prevClose);
-      const isEtf = st.category === 'ETF' || String(st.code).startsWith('00');
       const spotSh = m.spotShares !== undefined ? m.spotShares : m.shares;
       const marginSh = m.marginShares || 0;
       const shortSh = m.shortShares || 0;
       const effDisc = m.estFeeDiscount > 0 ? m.estFeeDiscount : 0.18;
       const effMinFee = m.estMinFee !== undefined && m.estMinFee !== null && m.estMinFee >= 0 ? m.estMinFee : 20;
-      const taxRate = isEtf ? 0.001 : 0.003;
+      const taxRate = resolveTwSecuritiesTaxRate({
+        code: st.code,
+        name: st.name,
+        category: st.category,
+        tradeDate: todayISO,
+        isDayTrade: false,
+        creditSell: false,
+      }).rate;
       if (spotSh > 0) {
         const g = prevPx * spotSh;
         estPrevStockVal += g - calcTwFee(g, effDisc, effMinFee).fee - calcTwTax(g, taxRate);

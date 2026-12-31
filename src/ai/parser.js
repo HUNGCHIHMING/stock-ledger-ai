@@ -1,4 +1,5 @@
 import { todayLocalISO } from '../shared/format.js';
+import { normalizeHorizonsObject, normalizeHorizonTargets } from '../indicators/horizons.js';
 
 export function sanitizeShareUrl(rawUrl) {
   const s = String(rawUrl ?? '')
@@ -372,6 +373,9 @@ export function parseExternalReply(kind, rawText, sourceKey = 'gemini_web') {
 
   if (kind === 'tech') {
     if (parsed && typeof parsed === 'object' && (parsed.stance || parsed.plan || parsed.score !== undefined)) {
+      const normH = normalizeHorizonsObject(parsed.horizons, 'tech');
+      if (normH) parsed.horizons = normH;
+      else delete parsed.horizons;
       return {
         decision: parsed,
         modelTag: `${srcLabel}（貼回匯入）`,
@@ -409,6 +413,9 @@ export function parseExternalReply(kind, rawText, sourceKey = 'gemini_web') {
           .replace(/\r\n/g, '\n')
           .trim();
       }
+      const normH = normalizeHorizonsObject(parsed.horizons, 'market');
+      if (normH) parsed.horizons = normH;
+      else delete parsed.horizons;
       return {
         decision: parsed,
         modelTag: `${srcLabel}（貼回匯入）`,
@@ -439,6 +446,12 @@ export function parseExternalReply(kind, rawText, sourceKey = 'gemini_web') {
 
   if (kind === 'outlook') {
     if (parsed && typeof parsed === 'object' && (parsed.thesis || parsed.outlook || parsed.catalysts || parsed.risks)) {
+      const normH = normalizeHorizonsObject(parsed.horizons, 'outlook');
+      if (normH) parsed.horizons = normH;
+      else delete parsed.horizons;
+      const normHT = normalizeHorizonTargets(parsed.horizonTargets);
+      if (normHT) parsed.horizonTargets = normHT;
+      else delete parsed.horizonTargets;
       return {
         outlookObj: parsed,
         modelTag: `${srcLabel}（貼回匯入）`,

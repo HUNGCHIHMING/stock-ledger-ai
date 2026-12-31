@@ -201,6 +201,11 @@ async function main() {
     await cdp.evalJS(`document.querySelector('[data-guide-badge="kpi-equity"]')?.click()`);
     const popText = await cdp.evalJS(`document.getElementById('twGuideFormulaPopover')?.textContent || ''`);
     assert(popText.includes('目前持股淨權益') && popText.includes('$'), `stock formula popover invalid: ${popText}`);
+    await cdp.evalJS(`document.querySelector('.main-tab[data-tab="stocks"]')?.click()`);
+    assert(await waitFor(cdp, `Boolean(document.querySelector('[data-guide-badge="stock-weighted-upside"]'))`), 'stock-weighted-upside guide badge missing');
+    await cdp.evalJS(`document.querySelector('[data-guide-badge="stock-weighted-upside"]')?.click()`);
+    const wuPopText = await cdp.evalJS(`document.getElementById('twGuideFormulaPopover')?.textContent || ''`);
+    assert(wuPopText.includes('淨值加權空間') && wuPopText.includes('實算：') && wuPopText.includes('%'), `weighted upside formula popover invalid: ${wuPopText}`);
     await cdp.evalJS(`document.getElementById('btnToggleGuideMode').click()`);
 
     // 3b. stock.html 下載範例範本彈窗（取代原本的 ./example/ 目錄連結）

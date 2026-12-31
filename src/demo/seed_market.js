@@ -745,22 +745,29 @@ export async function getDemoCloudAiResult(kind, ctx = {}, nowDate = new Date())
     return {
       decision: {
         verdict: '偏多觀察',
-        stance: '偏多操作',
+        stance: '偏多震盪',
         score: 74,
         confidence: '中',
         summary: `【示範模擬 AI 報告】${name}（${code}）收盤位於 $${price} 附近，短中期均線結構明確。回測下方支撐區 $${support} 不破仍有利於波段延續；正式離線版填入自備 API Key 或本機 Ollama 即可產生即時分析。`,
-        trendSummary: `【示範模擬 AI 報告】${name}（${code}）收盤位於 $${price} 附近，短中期均線結構明確。回測下方支撐區 $${support} 不破仍有利於波段延續；正式離線版填入自備 API Key 或本機 Ollama 即可產生即時分析。`,
         resonance: {
-          tech: { status: 'bull', note: `均線多頭結構，回測 $${support} 有撐` },
-          chip: { status: 'bull', note: '外資與投信近期偏多調整（模擬）' },
-          macro: { status: 'neutral', note: '留意美股科技股與匯率波動（模擬）' },
+          technical: { status: 'bull', note: `均線多頭結構，回測 $${support} 有撐（模擬）` },
+          volumePrice: { status: 'neutral', note: '量能溫和配合，等待突破放量（模擬）' },
+          chips: { status: 'bull', note: '外資與投信近期偏多調整（模擬）' },
         },
-        actionPlan: `1. 進場策略：不急於追高，留意拉回 $${support}～$${roundPriceByTick(price * 0.97)} 區間量縮止穩訊號。\n2. 風控停損：若日收盤跌破 $${stop} 建議執行紀律減碼。\n3. 目標參考：第一壓力 $${target1}，突破後再看 $${target2}。`,
-        entryZone: `${support} - ${roundPriceByTick(price * 0.975)}`,
-        stopLoss: String(stop),
-        targets: [String(target1), String(target2)],
-        keyLevels: { support: [support, stop], resistance: [resist, target2] },
-        riskNotes: ['本報告為線上示範模擬輸出，非真實即時投資建議。', '留意大盤外資籌碼與美股科技股波動。'],
+        horizons: {
+          short: { bias: 'neutral', timeframe: '1~4週', summary: `短線於 $${support}～$${resist} 區間震盪換手（模擬）`, keyLevel: `防守 $${support}` },
+          medium: { bias: 'bull', timeframe: '1~3個月', summary: '月季線維持多頭排列，週 K 低點墊高（模擬）', keyLevel: `目標 $${target1}` },
+          long: { bias: 'bull', timeframe: '6~12個月+', summary: '長線均線向上，結構維持偏多（模擬）', keyLevel: `長線 $${target2}` },
+        },
+        plan: {
+          pullbackLow: support,
+          pullbackHigh: roundPriceByTick(price * 0.975),
+          breakoutPrice: resist,
+          takeProfit1: target1,
+          takeProfit2: target2,
+          stopLossPrice: stop,
+          rationale: `1. 進場策略：不急於追高，留意拉回 $${support}～$${roundPriceByTick(price * 0.975)} 區間量縮止穩訊號。\n2. 風控停損：若日收盤跌破 $${stop} 建議執行紀律減碼。\n3. 目標參考：第一壓力 $${target1}，突破後再看 $${target2}。`,
+        },
       },
       modelTag: '[示範模擬] Gemini',
       sources: [],
@@ -814,7 +821,9 @@ export async function getDemoCloudAiResult(kind, ctx = {}, nowDate = new Date())
 
   if (kind === 'outlook') {
     const closePx = Number(ctx.closePrice) || 0;
+    const sugShort = closePx > 0 ? Math.round(closePx * 1.07) : null;
     const sugTarget = closePx > 0 ? Math.round(closePx * 1.16) : null;
+    const sugLong = closePx > 0 ? Math.round(closePx * 1.28) : null;
     const sugStop = closePx > 0 ? Math.round(closePx * 0.9) : null;
     return {
       outlookObj: {
@@ -825,6 +834,16 @@ export async function getDemoCloudAiResult(kind, ctx = {}, nowDate = new Date())
         suggestedTargetPrice: sugTarget,
         targetPriceBasis: '【示範模擬】以現價基準搭配產業成長率與合理本益比區間估算',
         suggestedStopLoss: sugStop,
+        horizons: {
+          short: { bias: 'neutral', timeframe: '1~3個月', summary: '短期追蹤月營收 YoY 與法人籌碼延續性（模擬）', keyLevel: sugShort ? `短目標 $${sugShort}` : '--' },
+          medium: { bias: 'bull', timeframe: '2~4季', summary: '中期關注毛利率與 EPS 成長趨勢（模擬）', keyLevel: sugTarget ? `中目標 $${sugTarget}` : '--' },
+          long: { bias: 'bull', timeframe: '1~3年+', summary: '長期看好產業地位與資本配置韌性（模擬）', keyLevel: sugLong ? `長目標 $${sugLong}` : '--' },
+        },
+        horizonTargets: sugTarget ? {
+          short: { price: sugShort, basis: '【示範模擬】短期動能參考 1.07x' },
+          medium: { price: sugTarget, basis: '【示範模擬】以現價基準搭配產業成長率與合理本益比區間估算' },
+          long: { price: sugLong, basis: '【示範模擬】長期估值延伸參考 1.28x' },
+        } : null,
       },
       modelTag: '[示範模擬] Gemini',
       sources: [],
@@ -836,13 +855,29 @@ export async function getDemoCloudAiResult(kind, ctx = {}, nowDate = new Date())
   return {
     decision: {
       verdict: '震盪偏多',
-      stance: '偏多',
+      stance: '偏多震盪',
       score: 68,
-      confidence: '中',
-      trendSummary: '【示範模擬大盤總評】加權指數守穩重要均線，美股費半與台積電 ADR 偏強帶動氣氛，但外資期貨淨空單仍處相對高位，操作上宜保留現金彈性、採逢低分批佈局。',
+      recommendedExposureMin: 55,
+      recommendedExposureMax: 75,
+      styleCall: '權值撐盤、留意輪動（模擬）',
+      summary: '【示範模擬大盤總評】加權指數守穩重要均線，美股費半與台積電 ADR 偏強帶動氣氛，但外資期貨淨空單仍處相對高位，操作上宜保留現金彈性、採逢低分批佈局。',
+      dimensions: {
+        technical: { status: 'bull', note: '加權站穩月季線（模擬）' },
+        chips: { status: 'neutral', note: '外資現貨買超、期貨避險空單高檔（模擬）' },
+        macro: { status: 'bull', note: '美股費半與 ADR 氣氛偏多（模擬）' },
+        news: { status: 'neutral', note: '多空訊息交錯（模擬）' },
+      },
+      horizons: {
+        short: { bias: 'neutral', timeframe: '1~4週', summary: '短線區間震盪，留意量能與美股波動（模擬）', keyLevel: '防守 22,850' },
+        medium: { bias: 'bull', timeframe: '1~3個月', summary: '季線向上，權值股撐盤（模擬）', keyLevel: '目標 23,850' },
+        long: { bias: 'bull', timeframe: '6~12個月+', summary: '年線趨勢正向，長線留意總經變數（模擬）', keyLevel: '年線 21,500' },
+      },
+      levels: {
+        taiex: { support1: 22850, support2: 22400, resistance1: 23850, resistance2: 24200 },
+        tpex: { support1: 258, resistance1: 274 },
+        tx: { support1: 22820, resistance1: 23900 },
+      },
       actionPlan: '1. 總部位控管：建議維持 6～7 成持股水位。\n2. 族群方向：優先關注具營收年增與法人買超支持的權值股與大型 ETF。\n3. 風險防守：若加權跌破季線且爆量長黑，適度降低融資槓桿。',
-      keyLevels: { support: [22850, 22400], resistance: [23850, 24200] },
-      riskNotes: ['本報告為線上示範模擬輸出，非真實即時市場建議。', '正式離線版可自備 API Key 或使用本機 Ollama 即時分析。'],
     },
     modelTag: '[示範模擬] Gemini',
     sources: [],

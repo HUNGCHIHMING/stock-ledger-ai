@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url';
 
 import {
   calcTradeFees,
+  isEtfCategory,
+  resolveTwSecuritiesTaxRate,
   estimateMarginRepayFifo,
   MARGIN_INTEREST_LOT_POLICY,
   calcStockMetrics,
@@ -48,6 +50,7 @@ import {
   normalizeImportDate,
   parseTabularText,
   parseClipboardTabular,
+  csvCell,
   buildCsvWithBom,
   readUploadedTabularFile,
   TX_TEMPLATE_HEADERS,
@@ -2031,6 +2034,152 @@ try {
     },
   });
   assert.strictEqual(inferredManual.sourceKey, 'manual');
+
+  // (5) 債券 ETF 免證交稅修法邊界（延長至 2036/12/31；主動式債券 ETF 2027/1/1 起免稅；槓反不適用）
+  assert.strictEqual(isEtfCategory('債券ETF', '00679B'), true);
+  assert.strictEqual(isEtfCategory('主動債券ETF', '00980D'), true);
+  assert.strictEqual(isEtfCategory('槓反ETF', '00680L'), true);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00679B', name: '元大美債20年', category: '債券ETF', tradeDate: '2026-12-31' }).rate, 0);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00679B', name: '元大美債20年', category: '債券ETF', tradeDate: '2036-12-31' }).rate, 0);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00679B', name: '元大美債20年', category: '債券ETF', tradeDate: '2037-01-04' }).rate, 0.001);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00980D', name: '主動聯博投等債', category: '主動債券ETF', tradeDate: '2026-12-31' }).rate, 0.001);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00980D', name: '主動聯博投等債', category: '主動債券ETF', tradeDate: '2027-01-04' }).rate, 0);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00980D', name: '主動聯博投等債', category: '主動債券ETF', tradeDate: '2036-12-31' }).rate, 0);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00680L', name: '元大美債20正2', category: '槓反ETF', tradeDate: '2027-01-04' }).rate, 0.001);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00681R', name: '元大美債20反1', category: '槓反ETF', tradeDate: '2027-01-04' }).rate, 0.001);
+  assert.strictEqual(resolveTwSecuritiesTaxRate({ code: '00980A', name: '主動野村臺灣優選', category: 'ETF', tradeDate: '2027-01-04' }).rate, 0.001);
+  const bondFee2027 = calcTradeFees({ type: '賣出', code: '00980D', name: '主動債券ETF', category: '主動債券ETF', date: '2027-01-04', price: 20, shares: 1000 });
+  assert.strictEqual(bondFee2027.tax, 0);
+  const levFee2027 = calcTradeFees({ type: '賣出', code: '00680L', name: '元大美債20正2', category: '槓反ETF', date: '2027-01-04', price: 10, shares: 1000 });
+  assert.strictEqual(levFee2027.tax, 10);
+
+  // (6) csvCell 公式注入防禦（含 \n 與 |）
+  assert.strictEqual(csvCell('\n=SUM(A1)'), '"\'\n=SUM(A1)"');
+  assert.strictEqual(csvCell('|cmd'), "'|cmd");
+
+  // (7) 中期為 null 但短期／長期有參考價時：不冒充代表價，且仍回傳 activeHorizonTargets 與支援 horizonOverride
+  const partialNullNotes = {
+    '00881': {
+      targetPrice: null,
+      targetPriceBasis: '缺乏合理估值模型',
+      outlookActiveProvider: 'gemini_web',
+      outlookByProvider: {
+        gemini_web: {
+          provider: 'gemini_web',
+          modelTag: 'Gemini 網頁版 (免費)',
+          targetPrice: null,
+          targetPriceBasis: '缺乏合理估值模型',
+          horizonTargets: {
+            short: { price: 41.28, basis: '短期技術反彈參考' },
+            medium: { price: null, basis: '中期維持 null' },
+            long: { price: 47.18, basis: '長期情境參考' },
+          },
+        },
+      },
+    },
+  };
+  const partialMeta = resolveTargetPriceMeta({ code: '00881', name: '國泰台灣科技龍頭' }, partialNullNotes);
+  assert.strictEqual(partialMeta.targetPrice, null);
+  assert.strictEqual(partialMeta.activeHorizonTargets.short.price, 41.28);
+  assert.strictEqual(partialMeta.activeHorizonTargets.long.price, 47.18);
+  assert.strictEqual(partialMeta.activeHorizonDetails.length, 3);
+  assert.strictEqual(partialMeta.activeHorizonDetails[0].price, 41.28);
+  assert.strictEqual(partialMeta.activeHorizonDetails[1].price, null);
+  assert.strictEqual(partialMeta.activeHorizonDetails[1].basis, '中期維持 null');
+  assert.strictEqual(partialMeta.activeHorizonDetails[2].price, 47.18);
+  assert.strictEqual(partialMeta.alternatives[0].targetPrice, null, 'Short price must not masquerade as medium alternative targetPrice');
+  const partialShortOverride = resolveTargetPriceMeta({ code: '00881', name: '國泰台灣科技龍頭' }, partialNullNotes, { horizonOverride: 'short' });
+  assert.strictEqual(partialShortOverride.targetPrice, 41.28);
+  assert.strictEqual(partialShortOverride.horizonKey, 'short');
+
+  // (8) 全 null API 來源（claude / openai）與有價來源並存：alternatives 保留有價來源，allProviderRefs 列全部，並回傳 activeStopLossRef
+  const mixedAllNullNotes = {
+    '00881': {
+      targetPrice: null,
+      stopLossPrice: 34.5,
+      outlookActiveProvider: 'claude',
+      outlookByProvider: {
+        gemini: {
+          provider: 'gemini',
+          modelTag: 'GEMINI • test',
+          targetPrice: 43.7,
+          targetPriceBasis: '中期波段反壓估算',
+          horizonTargets: {
+            short: { price: 41.3, basis: '短' },
+            medium: { price: 43.7, basis: '中' },
+            long: { price: 47.2, basis: '長' },
+          },
+          updatedAt: '2026-12-31 14:43',
+        },
+        claude: {
+          provider: 'claude',
+          modelTag: 'CLAUDE • test',
+          targetPrice: null,
+          targetPriceBasis: '',
+          stopLossPrice: 34.5,
+          horizonTargets: {
+            short: { price: null, basis: '缺乏成分股估值模型' },
+            medium: { price: null, basis: '不沿用機械乘數' },
+            long: { price: null, basis: '不以中期乘數外推' },
+          },
+          updatedAt: '2026-12-31 14:46',
+        },
+        openai: {
+          provider: 'openai',
+          modelTag: 'OPENAI • test',
+          targetPrice: null,
+          targetPriceBasis: '',
+          horizonTargets: {
+            short: { price: null, basis: '資料不足' },
+            medium: { price: null, basis: '資料不足' },
+            long: { price: null, basis: '資料不足' },
+          },
+          updatedAt: '2026-12-31 14:47',
+        },
+        local: {
+          provider: 'local',
+          modelTag: '本機診斷引擎（免 Key）',
+          targetPrice: 43.7,
+          targetPriceBasis: '基準現價 $38.33 | 基準乘數 1.14x',
+          horizonTargets: {
+            short: { price: 41.3, basis: '短' },
+            medium: { price: 43.7, basis: '中' },
+            long: { price: 47.2, basis: '長' },
+          },
+          updatedAt: '2026-12-31 14:38',
+        },
+      },
+    },
+  };
+  const mixedMeta = resolveTargetPriceMeta({ code: '00881', name: '國泰台灣科技龍頭' }, mixedAllNullNotes);
+  assert.strictEqual(mixedMeta.alternatives.length, 2, 'alternatives must keep only priced providers');
+  assert.strictEqual(mixedMeta.allProviderRefs.length, 4, 'allProviderRefs must include all cached providers including all-null APIs');
+  const claudeRef = mixedMeta.allProviderRefs.find((r) => r.provider === 'claude');
+  const openaiRef = mixedMeta.allProviderRefs.find((r) => r.provider === 'openai');
+  assert.strictEqual(claudeRef.hasAnyPrice, false);
+  assert.strictEqual(openaiRef.hasAnyPrice, false);
+  assert.strictEqual(claudeRef.isSelectedProvider, true);
+  assert.strictEqual(claudeRef.noTargetNotes.length, 3);
+  assert.strictEqual(mixedMeta.activeStopLossRef.price, 34.5);
+  assert.strictEqual(mixedMeta.activeStopLossRef.provider, 'claude');
+  assert.strictEqual(mixedMeta.activeHorizonDetails.length, 3, 'All-null active provider should keep 3 horizon detail rows');
+  assert.strictEqual(mixedMeta.activeHorizonDetails[0].price, null);
+  assert.strictEqual(mixedMeta.activeHorizonDetails[0].basis, '缺乏成分股估值模型');
+
+  // 全有價來源：activeHorizonDetails 依 short/medium/long 順序完整回傳
+  const allPricedNotes = {
+    '00881': {
+      targetPrice: 43.7,
+      targetPriceSource: 'gemini',
+      targetPriceHorizon: 'medium',
+      outlookActiveProvider: 'gemini',
+      outlookByProvider: mixedAllNullNotes['00881'].outlookByProvider,
+    },
+  };
+  const allPricedMeta = resolveTargetPriceMeta({ code: '00881', name: '國泰台灣科技龍頭' }, allPricedNotes);
+  assert.deepStrictEqual(allPricedMeta.activeHorizonDetails.map((d) => d.key), ['short', 'medium', 'long']);
+  assert.deepStrictEqual(allPricedMeta.activeHorizonDetails.map((d) => d.price), [41.3, 43.7, 47.2]);
+  assert.deepStrictEqual(allPricedMeta.activeHorizonDetails.map((d) => d.basis), ['短', '中', '長']);
 }
 
 console.log('ALL FINANCIAL ENGINE + CREDIT + MULTI-LOAN + DIV-INFER + SYMBOL-DICT + ETF-LOOKTHROUGH + DAYTRADE-TREND + BACKUP-EXPORT-ROUNDTRIP + PRICES-SYNC ASSERTIONS PASSED (ESM)!');

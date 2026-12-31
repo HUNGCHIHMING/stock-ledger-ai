@@ -661,6 +661,15 @@
       }
     }
   }
+  function redactTokenInText(text, token) {
+    let s = String(text ?? "");
+    if (token) {
+      s = s.split(token).join("[REDACTED]");
+      const enc = encodeURIComponent(token);
+      if (enc && enc !== token) s = s.split(enc).join("[REDACTED]");
+    }
+    return s.replace(/([?&]token=)[^&\s"'<>]+/gi, "$1[REDACTED]");
+  }
   async function fetchFinMind(dataset, dataId, startDate, token, endDate = null, opts = {}) {
     let url = `https://api.finmindtrade.com/api/v4/data?dataset=${encodeURIComponent(dataset)}`;
     if (dataId) url += `&data_id=${encodeURIComponent(dataId)}`;
@@ -669,9 +678,19 @@
     if (token) url += `&token=${encodeURIComponent(token)}`;
     const timeoutMs = Number(opts && opts.timeoutMs) || 14e3;
     const signal = opts && opts.signal || null;
-    const json = JSON.parse(await fetchTextWithTimeout(url, timeoutMs, signal));
+    let rawText;
+    try {
+      rawText = await fetchTextWithTimeout(url, timeoutMs, signal);
+    } catch (err) {
+      const safeErr = new Error(redactTokenInText(err && err.message ? err.message : String(err), token));
+      if (err && err.httpStatus !== void 0) safeErr.httpStatus = err.httpStatus;
+      if (err && err.isRateLimit) safeErr.isRateLimit = true;
+      if (err && err.name === "AbortError") safeErr.name = "AbortError";
+      throw safeErr;
+    }
+    const json = JSON.parse(rawText);
     if (json && json.status && json.status !== 200) {
-      const msg = json.msg || `FinMind API 狀態 ${json.status}`;
+      const msg = redactTokenInText(json.msg || `FinMind API 狀態 ${json.status}`, token);
       const err = new Error(msg);
       err.httpStatus = json.status;
       if (isRateLimitSignal(json.status, msg)) err.isRateLimit = true;
@@ -2172,6 +2191,12 @@
       isAi: false
     }
   });
+  var HORIZON_META = Object.freeze({
+    short: { key: "short", shortLabel: "短", label: "短期", range: "1~3個月" },
+    medium: { key: "medium", shortLabel: "中", label: "中期", range: "2~4季" },
+    long: { key: "long", shortLabel: "長", label: "長期", range: "1~3年+" }
+  });
+  var HORIZON_KEYS = Object.freeze(["short", "medium", "long"]);
   var PROVIDER_DISPLAY_ORDER = Object.freeze([
     "gemini",
     "claude",
@@ -2237,9 +2262,65 @@
     }
     return "讀取自帳務本舊欄位（stock.analysis），看盤頁尚未建立此股研究筆記；前往「看盤 → 基本面與展望」儲存或清空目標價後將自動改以看盤頁為準。";
   }
-  function resolveTargetPriceMeta(stock, notesByCode) {
+  function normalizeHorizonTargetsMap(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    let hasAny = false;
+    for (const hk of HORIZON_KEYS) {
+      const item = raw[hk];
+      if (!item) continue;
+      const p = typeof item === "object" ? toPosPrice(item.price ?? item.targetPrice) : toPosPrice(item);
+      if (p === null) continue;
+      out[hk] = {
+        price: p,
+        basis: typeof item === "object" ? String(item.basis || item.note || "").trim() : ""
+      };
+      hasAny = true;
+    }
+    return hasAny ? out : null;
+  }
+  function extractNoTargetNotes(rawHorizonTargets) {
+    const notes = [];
+    if (!rawHorizonTargets || typeof rawHorizonTargets !== "object" || Array.isArray(rawHorizonTargets)) {
+      return notes;
+    }
+    for (const hk of HORIZON_KEYS) {
+      const it = rawHorizonTargets[hk];
+      if (it && typeof it === "object" && String(it.basis || it.note || "").trim()) {
+        notes.push({
+          key: hk,
+          label: HORIZON_META[hk].label,
+          basis: String(it.basis || it.note).trim()
+        });
+      }
+    }
+    return notes;
+  }
+  function buildHorizonDetails(rawHorizonTargets) {
+    const details = [];
+    if (!rawHorizonTargets || typeof rawHorizonTargets !== "object" || Array.isArray(rawHorizonTargets)) {
+      return details;
+    }
+    for (const hk of HORIZON_KEYS) {
+      const it = rawHorizonTargets[hk];
+      if (!it) continue;
+      const price = typeof it === "object" ? toPosPrice(it.price ?? it.targetPrice) : toPosPrice(it);
+      const basis = typeof it === "object" ? String(it.basis || it.note || "").trim() : "";
+      if (price === null && !basis) continue;
+      details.push({
+        key: hk,
+        shortLabel: HORIZON_META[hk].shortLabel,
+        label: HORIZON_META[hk].label,
+        price,
+        basis
+      });
+    }
+    return details;
+  }
+  function resolveTargetPriceMeta(stock, notesByCode, opts = {}) {
+    const horizonOverride = opts && ["short", "medium", "long"].includes(opts.horizonOverride) ? opts.horizonOverride : null;
     const { analysis, fromNotes } = resolveStockAnalysis(stock, notesByCode);
-    const targetPrice = toPosPrice(analysis.targetPrice);
+    let targetPrice = toPosPrice(analysis.targetPrice);
     const rawByProv = analysis.outlookByProvider && typeof analysis.outlookByProvider === "object" && !Array.isArray(analysis.outlookByProvider) ? analysis.outlookByProvider : {};
     const byProv = {};
     for (const [rawKey, val] of Object.entries(rawByProv)) {
@@ -2252,14 +2333,42 @@
       ...PROVIDER_DISPLAY_ORDER.filter((k) => Boolean(byProv[k])),
       ...Object.keys(byProv).filter((k) => !PROVIDER_DISPLAY_ORDER.includes(k))
     ];
+    const activeProvHint = normalizeSourceKey(analysis.outlookActiveProvider);
     const alternatives = [];
+    const allProviderRefs = [];
     for (const provKey of orderedKeys) {
       const rec = byProv[provKey];
-      const tp = toPosPrice(rec.targetPrice);
-      if (tp === null) continue;
+      const hTargets = normalizeHorizonTargetsMap(rec.horizonTargets);
+      const tp = toPosPrice(rec.targetPrice) ?? (hTargets?.medium?.price || null);
+      const hasAnyPrice = Boolean(tp !== null || hTargets);
       const pMeta = getMetaOrFallback(provKey);
       const recModelTag = String(rec.targetPriceModelTag || rec.modelTag || pMeta.label || "").trim();
-      const recBasis = String(rec.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(provKey, recModelTag);
+      const rawRecBasis = String(rec.targetPriceBasis || "").trim();
+      const recBasis = rawRecBasis || (hasAnyPrice ? getDefaultTargetPriceBasis(provKey, recModelTag) : "");
+      const updatedAt2 = String(rec.updatedAt || "").trim();
+      const noTargetNotes = extractNoTargetNotes(rec.horizonTargets);
+      const stopLossPrice = toPosPrice(rec.stopLossPrice);
+      allProviderRefs.push({
+        provider: provKey,
+        icon: pMeta.icon,
+        shortLabel: pMeta.shortLabel,
+        label: pMeta.label,
+        badgeClass: pMeta.badgeClass,
+        modelTag: recModelTag,
+        targetPrice: tp,
+        targetPriceBasis: recBasis,
+        updatedAt: updatedAt2,
+        horizonTargets: hTargets,
+        noTargetNotes,
+        hasAnyPrice,
+        stopLossPrice,
+        isLegacy: !hTargets && tp !== null,
+        isLocal: Boolean(pMeta.isLocal),
+        isAi: Boolean(pMeta.isAi),
+        isActive: false,
+        isSelectedProvider: provKey === activeProvHint
+      });
+      if (!hasAnyPrice) continue;
       alternatives.push({
         provider: provKey,
         icon: pMeta.icon,
@@ -2269,7 +2378,9 @@
         modelTag: recModelTag,
         targetPrice: tp,
         targetPriceBasis: recBasis,
-        updatedAt: String(rec.updatedAt || "").trim(),
+        updatedAt: updatedAt2,
+        horizonTargets: hTargets,
+        isLegacy: !hTargets,
         isLocal: Boolean(pMeta.isLocal),
         isAi: Boolean(pMeta.isAi),
         isActive: false
@@ -2278,11 +2389,70 @@
     const hasLocalRef = alternatives.some((a) => a.isLocal);
     const hasAiRef = alternatives.some((a) => a.isAi);
     const hasBothLocalAndAi = hasLocalRef && hasAiRef;
+    const fallbackHorizons = activeProvHint && byProv[activeProvHint]?.horizons || analysis.horizons || null;
+    const activeProvStopPrice = activeProvHint && byProv[activeProvHint] ? toPosPrice(byProv[activeProvHint].stopLossPrice) : null;
+    const activeStopLossMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+    const activeStopLossRef = activeProvStopPrice ? {
+      price: activeProvStopPrice,
+      provider: activeProvHint,
+      icon: activeStopLossMeta.icon,
+      shortLabel: activeStopLossMeta.shortLabel,
+      label: activeStopLossMeta.label
+    } : null;
     if (targetPrice === null) {
+      const activeProvEntry = activeProvHint ? byProv[activeProvHint] || null : null;
+      const activeProvMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+      const activeProviderLabel = activeProvEntry ? String(activeProvEntry.targetPriceModelTag || activeProvEntry.modelTag || activeProvMeta.label || activeProvHint).trim() : "";
+      const rawActiveHT = activeProvEntry?.horizonTargets || analysis.horizonTargets || null;
+      const activeHorizonTargets2 = normalizeHorizonTargetsMap(rawActiveHT);
+      const activeHorizonDetails2 = buildHorizonDetails(rawActiveHT);
+      const noTargetNotes = extractNoTargetNotes(rawActiveHT);
+      const noTargetReason = String(analysis.targetPriceBasis || activeProvEntry?.targetPriceBasis || "").trim();
+      if (horizonOverride && activeHorizonTargets2 && activeHorizonTargets2[horizonOverride] && activeProvHint) {
+        const hMeta2 = HORIZON_META[horizonOverride];
+        for (const alt of alternatives) {
+          if (alt.provider === activeProvHint) alt.isActive = true;
+        }
+        for (const ref of allProviderRefs) {
+          if (ref.provider === activeProvHint) ref.isActive = true;
+        }
+        return {
+          targetPrice: activeHorizonTargets2[horizonOverride].price,
+          fromNotes,
+          sourceKey: activeProvHint,
+          activeProviderKey: activeProvHint,
+          icon: activeProvMeta.icon,
+          shortLabel: activeProvMeta.shortLabel,
+          label: activeProvMeta.label,
+          badgeClass: activeProvMeta.badgeClass,
+          modelTag: activeProviderLabel || activeProvMeta.label,
+          basis: activeHorizonTargets2[horizonOverride].basis || noTargetReason || getDefaultTargetPriceBasis(activeProvHint, activeProviderLabel),
+          updatedAt: String(activeProvEntry?.updatedAt || analysis.updatedAt || "").trim(),
+          horizonKey: horizonOverride,
+          horizonShort: hMeta2.shortLabel,
+          horizonLabel: `${hMeta2.label} · ${hMeta2.range}`,
+          activeHorizonTargets: activeHorizonTargets2,
+          activeHorizonDetails: activeHorizonDetails2,
+          activeProviderLabel,
+          noTargetReason,
+          noTargetNotes,
+          horizons: fallbackHorizons,
+          isGlobalOverride: true,
+          isLocal: Boolean(activeProvMeta.isLocal),
+          isAi: Boolean(activeProvMeta.isAi),
+          hasLocalRef,
+          hasAiRef,
+          hasBothLocalAndAi,
+          alternatives,
+          allProviderRefs,
+          activeStopLossRef
+        };
+      }
       return {
         targetPrice: null,
         fromNotes,
         sourceKey: "",
+        activeProviderKey: activeProvHint || "",
         icon: "",
         shortLabel: "",
         label: "",
@@ -2290,12 +2460,24 @@
         modelTag: "",
         basis: "",
         updatedAt: String(analysis.updatedAt || "").trim(),
+        horizonKey: "",
+        horizonShort: "",
+        horizonLabel: "",
+        activeHorizonTargets: activeHorizonTargets2,
+        activeHorizonDetails: activeHorizonDetails2,
+        activeProviderLabel,
+        noTargetReason,
+        noTargetNotes,
+        horizons: fallbackHorizons,
+        isGlobalOverride: false,
         isLocal: false,
         isAi: false,
         hasLocalRef,
         hasAiRef,
         hasBothLocalAndAi,
-        alternatives
+        alternatives,
+        allProviderRefs,
+        activeStopLossRef
       };
     }
     let sourceKey = "";
@@ -2318,16 +2500,41 @@
     }
     const meta = getMetaOrFallback(sourceKey);
     const matchedEntry = !NON_PROVIDER_KEYS.has(sourceKey) ? byProv[sourceKey] || null : null;
-    const modelTag = String(
+    const rawActiveHTPos = matchedEntry?.horizonTargets || analysis.horizonTargets || null;
+    const activeHorizonTargets = normalizeHorizonTargetsMap(rawActiveHTPos);
+    const activeHorizonDetails = buildHorizonDetails(rawActiveHTPos);
+    const storedHorizon = ["short", "medium", "long", "manual"].includes(analysis.targetPriceHorizon) ? analysis.targetPriceHorizon : sourceKey === "manual" ? "manual" : activeHorizonTargets ? "medium" : "legacy";
+    let horizonKey = storedHorizon;
+    let modelTag = String(
       analysis.targetPriceModelTag || matchedEntry?.targetPriceModelTag || matchedEntry?.modelTag || meta.label || ""
     ).trim();
-    const basis = String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(sourceKey, modelTag);
+    let basis = String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(sourceKey, modelTag);
     const updatedAt = String(
       analysis.targetPriceUpdatedAt || matchedEntry?.updatedAt || analysis.updatedAt || ""
     ).trim();
+    let isGlobalOverride = false;
+    if (horizonOverride && activeHorizonTargets && activeHorizonTargets[horizonOverride]) {
+      targetPrice = activeHorizonTargets[horizonOverride].price;
+      basis = activeHorizonTargets[horizonOverride].basis || basis;
+      horizonKey = horizonOverride;
+      isGlobalOverride = true;
+    } else if (!horizonOverride && activeHorizonTargets && ["short", "medium", "long"].includes(storedHorizon) && activeHorizonTargets[storedHorizon]) {
+      if (Math.abs(activeHorizonTargets[storedHorizon].price - targetPrice) < 1e-6) {
+        basis = activeHorizonTargets[storedHorizon].basis || basis;
+      }
+    }
+    const hMeta = HORIZON_META[horizonKey] || null;
+    const horizonShort = hMeta ? hMeta.shortLabel : horizonKey === "manual" ? "手" : "";
+    const horizonLabel = hMeta ? `${hMeta.label} · ${hMeta.range}` : horizonKey === "manual" ? "手動設定" : "舊快取 · 單一目標";
+    const horizons = matchedEntry?.horizons || fallbackHorizons || null;
     for (const alt of alternatives) {
-      if (alt.provider === sourceKey && Math.abs(alt.targetPrice - targetPrice) < 1e-6) {
+      if (alt.provider === sourceKey) {
         alt.isActive = true;
+      }
+    }
+    for (const ref of allProviderRefs) {
+      if (ref.provider === sourceKey) {
+        ref.isActive = true;
       }
     }
     return {
@@ -2341,12 +2548,21 @@
       modelTag,
       basis,
       updatedAt,
+      horizonKey,
+      horizonShort,
+      horizonLabel,
+      activeHorizonTargets,
+      activeHorizonDetails,
+      horizons,
+      isGlobalOverride,
       isLocal: Boolean(meta.isLocal),
       isAi: Boolean(meta.isAi),
       hasLocalRef,
       hasAiRef,
       hasBothLocalAndAi,
-      alternatives
+      alternatives,
+      allProviderRefs,
+      activeStopLossRef
     };
   }
 
@@ -2369,6 +2585,100 @@
     const parts = String(iso || "").split("-").map(Number);
     if (parts.length !== 3 || parts.some(isNaN)) return null;
     return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 864e5);
+  }
+  var BOND_ETF_EXEMPT_END = "2036-12-31";
+  var ACTIVE_BOND_ETF_EXEMPT_START = "2027-01-01";
+  function isEtfCategory(category = "", code = "") {
+    const cat = String(category || "").trim().toUpperCase();
+    const c = String(code || "").trim().toUpperCase();
+    return cat.includes("ETF") || c.startsWith("00");
+  }
+  function classifyTwTaxInstrument({ code = "", name = "", category = "" } = {}) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim();
+    const cat = String(category || "").trim();
+    const combined = `${cat} ${n}`;
+    const isEtf = isEtfCategory(cat, c);
+    if (/^00\d{3,4}[LR]$/.test(c) || cat === "槓反ETF" || /(正\s*2|反\s*1|槓桿|反向)/i.test(combined)) {
+      return "leveraged_etf";
+    }
+    const isConvertibleOrBalanced = /(可轉債|平衡|多重資產|股債)/i.test(combined);
+    const hasBondKeyword = /(債|美債|公債|投資級|非投等|金融債|公司債|市政債|短債|長債|國庫券)/i.test(combined);
+    if (/^00\d{3,4}D$/.test(c) || cat === "主動債券ETF" || isEtf && /主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced) {
+      return "active_bond_etf";
+    }
+    if (/^00\d{3,4}B$/.test(c) || /^(債券ETF|公司債|金融債|債券|公司債\/金融債)$/i.test(cat) || isEtf && !/主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced) {
+      return "bond_etf";
+    }
+    if (isEtf) {
+      return "etf";
+    }
+    return "stock";
+  }
+  function resolveTwSecuritiesTaxRate({
+    code = "",
+    name = "",
+    category = "個股",
+    tradeDate = "",
+    isDayTrade = false,
+    creditSell = false
+  } = {}) {
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tradeDate || "").trim()) ? String(tradeDate).trim() : todayLocalISO();
+    const kind = classifyTwTaxInstrument({ code, name, category });
+    if (kind === "leveraged_etf") {
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "槓桿／反向 ETF 不適用免稅（0.1%）"
+      };
+    }
+    if (kind === "active_bond_etf") {
+      if (dateStr >= ACTIVE_BOND_ETF_EXEMPT_START && dateStr <= BOND_ETF_EXEMPT_END) {
+        return {
+          rate: 0,
+          kind,
+          reason: "主動式債券 ETF 2027/1/1～2036/12/31 免徵證交稅（0%）"
+        };
+      }
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "主動式債券 ETF（2026/12/31 前或屆期後課 0.1%）"
+      };
+    }
+    if (kind === "bond_etf") {
+      if (dateStr <= BOND_ETF_EXEMPT_END) {
+        return {
+          rate: 0,
+          kind,
+          reason: "公司債／金融債／被動式債券 ETF 免徵證交稅至 2036/12/31（0%）"
+        };
+      }
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "債券 ETF 免稅期後適用 0.1%"
+      };
+    }
+    if (kind === "etf") {
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "一般 ETF 固定 0.1%（不因當沖升至 0.15%）"
+      };
+    }
+    if (isDayTrade && !creditSell) {
+      return {
+        rate: 15e-4,
+        kind,
+        reason: "個股現股當沖減半稅率 0.15%"
+      };
+    }
+    return {
+      rate: 3e-3,
+      kind,
+      reason: creditSell ? "信用賣出固定 0.3%" : "一般個股證交稅 0.3%"
+    };
   }
   function calcTwFee(gross, disc, minF) {
     const feeBefore = gross * 1425e-6;
@@ -2773,13 +3083,20 @@
       }
       return Math.round(total);
     }
-    function estimateEquityAtPrice(price, isEtf, todayISO = null, feeOpts = null) {
+    function estimateEquityAtPrice(price, stockOrIsEtf, todayISO = null, feeOpts = null) {
       const px = Number(price) || 0;
       const optDisc = feeOpts && Number(feeOpts.discount) > 0 ? Number(feeOpts.discount) : null;
       const optMinF = feeOpts && feeOpts.minFee !== void 0 && feeOpts.minFee !== null && feeOpts.minFee !== "" && Number(feeOpts.minFee) >= 0 ? Number(feeOpts.minFee) : null;
       const effDisc = optDisc ?? (state2.lastFeeDiscount > 0 ? state2.lastFeeDiscount : 0.18);
       const effMinFee = optMinF ?? (state2.lastMinFee !== null && state2.lastMinFee >= 0 ? state2.lastMinFee : 20);
-      const taxRate = isEtf ? 1e-3 : 3e-3;
+      const taxRate = stockOrIsEtf && typeof stockOrIsEtf === "object" ? resolveTwSecuritiesTaxRate({
+        code: stockOrIsEtf.code,
+        name: stockOrIsEtf.name,
+        category: stockOrIsEtf.category,
+        tradeDate: todayISO || todayLocalISO(),
+        isDayTrade: false,
+        creditSell: false
+      }).rate : stockOrIsEtf ? 1e-3 : 3e-3;
       let spotGross = 0;
       let spotLiq = 0;
       let spotEstFeeBefore = 0;
@@ -3217,6 +3534,343 @@
     };
   }
 
+  // src/indicators/horizons.js
+  var HORIZON_TIMEFRAMES = Object.freeze({
+    tech: {
+      short: "1~4週",
+      medium: "1~3個月",
+      long: "6~12個月+"
+    },
+    outlook: {
+      short: "1~3個月",
+      medium: "2~4季",
+      long: "1~3年+"
+    },
+    market: {
+      short: "1~4週",
+      medium: "1~3個月",
+      long: "6~12個月+"
+    }
+  });
+  var VALID_BIASES = /* @__PURE__ */ new Set(["bull", "neutral", "bear"]);
+  function isoWeekKey(iso) {
+    const s = String(iso || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return "";
+    const dt = /* @__PURE__ */ new Date(`${s}T00:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return "";
+    const day = dt.getUTCDay() || 7;
+    dt.setUTCDate(dt.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil(((dt - yearStart) / 864e5 + 1) / 7);
+    return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+  }
+  function rollupCandles(candles, period = "W") {
+    const list = Array.isArray(candles) ? candles : [];
+    const out = [];
+    let curKey = "";
+    let curBar = null;
+    for (const c of list) {
+      if (!c || !c.time) continue;
+      const key = period === "M" ? String(c.time).slice(0, 7) : isoWeekKey(c.time);
+      if (!key) continue;
+      const open = Number(c.open) || Number(c.close) || 0;
+      const high = Number(c.high) || Number(c.close) || 0;
+      const low = Number(c.low) || Number(c.close) || 0;
+      const close = Number(c.close) || 0;
+      const volume = Math.max(0, Number(c.volume) || 0);
+      if (key !== curKey) {
+        if (curBar) out.push(curBar);
+        curKey = key;
+        curBar = { time: c.time, open, high, low, close, volume };
+      } else if (curBar) {
+        curBar.time = c.time;
+        if (high > curBar.high) curBar.high = high;
+        if (low < curBar.low) curBar.low = low;
+        curBar.close = close;
+        curBar.volume += volume;
+      }
+    }
+    if (curBar) out.push(curBar);
+    return out;
+  }
+  function calcReturnPct(candles, lookback) {
+    const n = Array.isArray(candles) ? candles.length : 0;
+    if (n <= lookback || lookback <= 0) return null;
+    const cur = Number(candles[n - 1]?.close);
+    const prev = Number(candles[n - 1 - lookback]?.close);
+    if (!Number.isFinite(cur) || !Number.isFinite(prev) || prev <= 0) return null;
+    return Math.round((cur - prev) / prev * 1e4) / 100;
+  }
+  function calcSeriesSlopePct(series, idx, lookback) {
+    if (!Array.isArray(series) || idx < lookback || idx >= series.length) return null;
+    const cur = series[idx];
+    const prev = series[idx - lookback];
+    if (cur === null || cur === void 0 || prev === null || prev === void 0) return null;
+    if (!Number.isFinite(Number(cur)) || !Number.isFinite(Number(prev)) || Number(prev) <= 0) return null;
+    return Math.round((Number(cur) - Number(prev)) / Number(prev) * 1e4) / 100;
+  }
+  function fmtPct(v) {
+    if (v === null || v === void 0 || !Number.isFinite(Number(v))) return "--";
+    const n = Number(v);
+    return `${n >= 0 ? "+" : ""}${n.toFixed(1)}%`;
+  }
+  function fmtNum(v, decimals = 1) {
+    if (v === null || v === void 0 || !Number.isFinite(Number(v))) return "--";
+    return Number(v).toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+  }
+  function scoreToBias(score) {
+    if (score >= 1.5) return "bull";
+    if (score <= -1.5) return "bear";
+    return "neutral";
+  }
+  function normalizeBias(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (VALID_BIASES.has(s)) return s;
+    if (/bull|偏多|看多|多頭|正向|樂觀/.test(s)) return "bull";
+    if (/bear|偏空|看空|空頭|負向|警戒|保守/.test(s)) return "bear";
+    return "neutral";
+  }
+  function normalizeHorizonsObject(raw, kind = "tech") {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const tfMap = HORIZON_TIMEFRAMES[kind] || HORIZON_TIMEFRAMES.tech;
+    const out = {};
+    let hasAny = false;
+    for (const key of ["short", "medium", "long"]) {
+      const item = raw[key];
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const summary = String(item.summary || item.note || "").trim();
+      const keyLevel = String(item.keyLevel || item.level || "").trim();
+      const timeframe = String(item.timeframe || tfMap[key] || "").trim();
+      if (!summary && !keyLevel && !item.bias) continue;
+      out[key] = {
+        bias: normalizeBias(item.bias || item.status),
+        timeframe: timeframe || tfMap[key],
+        summary,
+        keyLevel
+      };
+      hasAny = true;
+    }
+    return hasAny ? out : null;
+  }
+  function normalizeHorizonTargets(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    let hasAny = false;
+    for (const key of ["short", "medium", "long"]) {
+      const item = raw[key];
+      if (item === null || item === void 0) continue;
+      if (typeof item === "number" || typeof item === "string") {
+        const n = Number(item);
+        if (Number.isFinite(n) && n > 0) {
+          out[key] = { price: n, basis: "" };
+          hasAny = true;
+        }
+        continue;
+      }
+      if (typeof item === "object" && !Array.isArray(item)) {
+        const rawP = item.price ?? item.targetPrice ?? item.value;
+        const n = rawP === null || rawP === void 0 || rawP === "" ? NaN : Number(rawP);
+        const validPrice = Number.isFinite(n) && n > 0 ? n : null;
+        const basis = String(item.basis || item.note || item.rationale || "").trim();
+        if (validPrice !== null || basis) {
+          out[key] = { price: validPrice, basis };
+          hasAny = true;
+        }
+      }
+    }
+    return hasAny ? out : null;
+  }
+  function calcMultiHorizonMetrics(candles, ind = null, instRows = [], opts = {}) {
+    const list = Array.isArray(candles) ? candles : [];
+    const n = list.length;
+    const tfMap = HORIZON_TIMEFRAMES[opts.kind] || HORIZON_TIMEFRAMES.tech;
+    const decimals = Number.isInteger(opts.decimals) ? opts.decimals : list[n - 1]?.close >= 100 ? 1 : 2;
+    const instUnit = String(opts.instUnit || "張");
+    if (n < 5) {
+      return {
+        available: false,
+        sampleCount: n,
+        horizons: null,
+        promptSummaryText: "（K 線樣本不足，無法計算多週期趨勢）",
+        stats: null
+      };
+    }
+    const closes = list.map((c) => Number(c.close) || 0);
+    const idx = n - 1;
+    const close = closes[idx];
+    const ma5Arr = ind?.ma5 || calcSMA(closes, 5);
+    const ma10Arr = ind?.ma10 || calcSMA(closes, 10);
+    const ma20Arr = ind?.ma20 || calcSMA(closes, 20);
+    const ma60Arr = ind?.ma60 || calcSMA(closes, 60);
+    const ma120Arr = ind?.ma120 || calcSMA(closes, 120);
+    const ma240Arr = ind?.ma240 || calcSMA(closes, 240);
+    const ma5 = ma5Arr[idx];
+    const ma10 = ma10Arr[idx];
+    const ma20 = ma20Arr[idx];
+    const ma60 = ma60Arr[idx];
+    const ma120 = ma120Arr[idx];
+    const ma240 = ma240Arr[idx];
+    const ret5 = calcReturnPct(list, 5);
+    const ret20 = calcReturnPct(list, 20);
+    const ret60 = calcReturnPct(list, 60);
+    const ret120 = calcReturnPct(list, 120);
+    const ret240 = calcReturnPct(list, 240);
+    const slope5 = calcSeriesSlopePct(ma5Arr, idx, 3);
+    const slope20 = calcSeriesSlopePct(ma20Arr, idx, 5);
+    const slope60 = calcSeriesSlopePct(ma60Arr, idx, 10);
+    const slope120 = calcSeriesSlopePct(ma120Arr, idx, 20);
+    const slope240 = calcSeriesSlopePct(ma240Arr, idx, 20);
+    const weekly = rollupCandles(list, "W");
+    const monthly = rollupCandles(list, "M");
+    const wCloses = weekly.map((b) => b.close);
+    const wMa10 = calcSMA(wCloses, 10);
+    const wMa20 = calcSMA(wCloses, 20);
+    const wMacd = calcMACD(wCloses);
+    const wIdx = wCloses.length - 1;
+    const wClose = wCloses[wIdx] || close;
+    const wMa20Val = wMa20[wIdx] ?? null;
+    const wHist = wMacd.hist[wIdx] ?? null;
+    const mCloses = monthly.map((b) => b.close);
+    const mMa12 = calcSMA(mCloses, 12);
+    const mIdx = mCloses.length - 1;
+    const mMa12Val = mMa12[mIdx] ?? null;
+    const win52 = list.slice(-250);
+    let low52 = Infinity;
+    let high52 = -Infinity;
+    for (const b of win52) {
+      const lo = Number(b.low) || Number(b.close) || 0;
+      const hi = Number(b.high) || Number(b.close) || 0;
+      if (lo < low52) low52 = lo;
+      if (hi > high52) high52 = hi;
+    }
+    const pos52Pct = high52 > low52 ? Math.round((close - low52) / (high52 - low52) * 1e3) / 10 : 50;
+    const instList = Array.isArray(instRows) ? instRows : [];
+    const sumInst = (rows) => rows.reduce((acc, r) => acc + (Number(r?.total ?? Number(r?.foreign || 0) + Number(r?.trust || 0) + Number(r?.dealer || 0)) || 0), 0);
+    const inst5 = instList.length > 0 ? sumInst(instList.slice(-5)) : null;
+    const inst20 = instList.length >= 10 ? sumInst(instList.slice(-20)) : null;
+    let shortScore = 0;
+    if (ma5 !== null && close >= ma5) shortScore += 0.8;
+    else if (ma5 !== null) shortScore -= 0.8;
+    if (ma20 !== null && close >= ma20) shortScore += 1;
+    else if (ma20 !== null) shortScore -= 1;
+    if (slope20 !== null && slope20 > 0.3) shortScore += 0.5;
+    else if (slope20 !== null && slope20 < -0.3) shortScore -= 0.5;
+    if (ret5 !== null && ret5 > 1.5) shortScore += 0.5;
+    else if (ret5 !== null && ret5 < -1.5) shortScore -= 0.5;
+    if (inst5 !== null && inst5 > 0) shortScore += 0.5;
+    else if (inst5 !== null && inst5 < 0) shortScore -= 0.5;
+    const shortParts = [];
+    if (ret5 !== null) shortParts.push(`5日${fmtPct(ret5)}`);
+    if (ret20 !== null) shortParts.push(`20日${fmtPct(ret20)}`);
+    if (ma20 !== null) shortParts.push(close >= ma20 ? "站上月線" : "位於月線下");
+    if (inst5 !== null) shortParts.push(`法人5日${inst5 >= 0 ? "+" : ""}${Math.round(inst5).toLocaleString("zh-TW")}${instUnit}`);
+    const shortLevel = ma20 !== null && ma5 !== null ? `月線 ${fmtNum(ma20, decimals)} / 5MA ${fmtNum(ma5, decimals)}` : ma20 !== null ? `月線 ${fmtNum(ma20, decimals)}` : `近高 ${fmtNum(high52, decimals)}`;
+    let medScore = 0;
+    if (ma60 !== null && close >= ma60) medScore += 1;
+    else if (ma60 !== null) medScore -= 1;
+    if (ma20 !== null && ma60 !== null) {
+      if (ma20 > ma60) medScore += 0.8;
+      else medScore -= 0.8;
+    }
+    if (slope60 !== null && slope60 > 0.5) medScore += 0.6;
+    else if (slope60 !== null && slope60 < -0.5) medScore -= 0.6;
+    if (wMa20Val !== null) {
+      if (wClose >= wMa20Val) medScore += 0.7;
+      else medScore -= 0.7;
+    }
+    if (wHist !== null) {
+      if (wHist > 0) medScore += 0.4;
+      else if (wHist < 0) medScore -= 0.4;
+    }
+    if (inst20 !== null && inst20 > 0) medScore += 0.4;
+    else if (inst20 !== null && inst20 < 0) medScore -= 0.4;
+    const medParts = [];
+    if (ret60 !== null) medParts.push(`60日${fmtPct(ret60)}`);
+    if (ma60 !== null) medParts.push(close >= ma60 ? "守穩季線" : "位於季線下");
+    if (wMa20Val !== null) medParts.push(`週20MA${wClose >= wMa20Val ? "之上" : "之下"}`);
+    if (slope60 !== null) medParts.push(`季線斜率${fmtPct(slope60)}`);
+    if (inst20 !== null) medParts.push(`法人20日${inst20 >= 0 ? "+" : ""}${Math.round(inst20).toLocaleString("zh-TW")}${instUnit}`);
+    const medLevel = ma60 !== null ? `季線 ${fmtNum(ma60, decimals)}${wMa20Val !== null ? ` / 週20MA ${fmtNum(wMa20Val, decimals)}` : ""}` : "樣本未滿 60 日（待累積）";
+    let longScore = 0;
+    const longSampleLimited = n < 120;
+    if (ma120 !== null && close >= ma120) longScore += 0.9;
+    else if (ma120 !== null) longScore -= 0.9;
+    if (ma240 !== null && close >= ma240) longScore += 1;
+    else if (ma240 !== null) longScore -= 1;
+    if (slope240 !== null && slope240 > 1) longScore += 0.6;
+    else if (slope240 !== null && slope240 < -1) longScore -= 0.6;
+    if (mMa12Val !== null) {
+      if (close >= mMa12Val) longScore += 0.6;
+      else longScore -= 0.6;
+    }
+    if (pos52Pct >= 65) longScore += 0.4;
+    else if (pos52Pct <= 30) longScore -= 0.4;
+    const longParts = [];
+    if (longSampleLimited) longParts.push(`樣本僅${n}日（長均線參考有限）`);
+    if (ret120 !== null) longParts.push(`120日${fmtPct(ret120)}`);
+    if (ret240 !== null) longParts.push(`240日${fmtPct(ret240)}`);
+    if (ma240 !== null) longParts.push(close >= ma240 ? "站上年線" : "位於年線下");
+    else if (ma120 !== null) longParts.push(close >= ma120 ? "站上半年線" : "位於半年線下");
+    longParts.push(`52W位階${pos52Pct.toFixed(0)}%`);
+    const longLevel = ma240 !== null ? `年線 ${fmtNum(ma240, decimals)} / 52W ${fmtNum(low52, decimals)}~${fmtNum(high52, decimals)}` : ma120 !== null ? `半年線 ${fmtNum(ma120, decimals)} / 52W位階 ${pos52Pct.toFixed(0)}%` : `區間 ${fmtNum(low52, decimals)}~${fmtNum(high52, decimals)}`;
+    const horizons = {
+      short: {
+        bias: scoreToBias(shortScore),
+        timeframe: tfMap.short,
+        summary: shortParts.join("、") || "短期資料有限，建議持續觀察量價變化",
+        keyLevel: shortLevel
+      },
+      medium: {
+        bias: scoreToBias(medScore),
+        timeframe: tfMap.medium,
+        summary: medParts.join("、") || "中期樣本累積中，暫以月季線觀察",
+        keyLevel: medLevel
+      },
+      long: {
+        bias: scoreToBias(longScore),
+        timeframe: tfMap.long,
+        summary: longParts.join("、") || "長期均線樣本有限",
+        keyLevel: longLevel
+      }
+    };
+    const promptSummaryText = [
+      `- 短期（${tfMap.short}）：${horizons.short.summary}｜關鍵位：${horizons.short.keyLevel}`,
+      `- 中期（${tfMap.medium}）：${horizons.medium.summary}｜關鍵位：${horizons.medium.keyLevel}`,
+      `- 長期（${tfMap.long}）：${horizons.long.summary}｜關鍵位：${horizons.long.keyLevel}`
+    ].join("\n");
+    return {
+      available: true,
+      sampleCount: n,
+      sampleLimitedLong: longSampleLimited,
+      horizons,
+      promptSummaryText,
+      stats: {
+        ret5,
+        ret20,
+        ret60,
+        ret120,
+        ret240,
+        slope5,
+        slope20,
+        slope60,
+        slope120,
+        slope240,
+        wMa10: wMa10[wIdx] ?? null,
+        wMa20: wMa20Val,
+        wHist,
+        mMa12: mMa12Val,
+        low52,
+        high52,
+        pos52Pct,
+        inst5,
+        inst20
+      }
+    };
+  }
+
   // src/indicators/index.js
   var Indicators = {
     calcSMA,
@@ -3226,7 +3880,13 @@
     calcKD,
     calcRSI,
     calcAll,
-    calcQuickDiagnosis
+    calcQuickDiagnosis,
+    HORIZON_TIMEFRAMES,
+    rollupCandles,
+    normalizeBias,
+    normalizeHorizonsObject,
+    normalizeHorizonTargets,
+    calcMultiHorizonMetrics
   };
 
   // src/ai/config.js
@@ -4225,6 +4885,7 @@ ${safeContent}
   細節: ${r.subConditions.map((s) => `${s.passed ? "✔" : "✘"} ${s.title}: ${s.detail}`).join(" | ")}`).join("\n");
     const holdingLine = holding && holding.shares > 0 ? `目前持有 ${holding.shares} 股，平均成本 ${holding.avgCost.toFixed(2)} 元` : "目前無庫存持股";
     const dataAsOf = diag?.date || candles?.[n - 1]?.time || "";
+    const multiH = calcMultiHorizonMetrics(candles, ind, instRows, { kind: "tech" });
     return `你是客觀台股數據與技術指標研究助手，請根據前端精確算出的指標與策略偵測結果進行評估（禁止自行亂編指標數字），並【只輸出嚴格 JSON 格式】（不可有其他說明文字）。
 ${PROMPT_INJECTION_RULE}
 
@@ -4233,6 +4894,9 @@ ${PROMPT_INJECTION_RULE}
 
 【技術指標現況（前端精算）】
 ${indSummary}
+
+【多週期量化結構（短／中／長，含週／月 K 聚合）】
+${multiH.promptSummaryText}
 
 【近 60 日K線近 20 日明細】
 ${kSummary}
@@ -4252,6 +4916,11 @@ ${stratSummary || "（目前未載入本機策略或無觸發條件）"}
     "technical": { "status": "bull | neutral | bear", "note": "均線/KD/MACD/RSI 與技術策略訊號綜合判讀" },
     "volumePrice": { "status": "bull | neutral | bear", "note": "量能比與量價結構判讀" },
     "chips": { "status": "bull | neutral | bear", "note": "三大法人近期買賣超動向" }
+  },
+  "horizons": {
+    "short": { "bias": "bull | neutral | bear", "timeframe": "1~4週", "summary": "短期均線/KD/量能/5日法人判讀", "keyLevel": "關鍵防守與壓力價" },
+    "medium": { "bias": "bull | neutral | bear", "timeframe": "1~3個月", "summary": "中期月季線排列/週K/20日法人判讀", "keyLevel": "季線或週均線防守位" },
+    "long": { "bias": "bull | neutral | bear", "timeframe": "6~12個月+", "summary": "長期半年線/年線/月K與52週位階判讀", "keyLevel": "年線或長線觀察區" }
   },
   "plan": {
     "pullbackLow": 數字(拉回低接區間下緣價),
@@ -4295,7 +4964,8 @@ ${wrappedExtraNote}
 ### 1. 營收動能（YoY / MoM 趨勢解讀）
 ### 2. 三率（毛利率 / 營益率 / 淨利率）與 EPS 獲利品質變化
 ### 3. 潛在財報地雷與庫存／現金流注意重點
-### 4. 基本面估值水位與操作建議`;
+### 4. 短、中、長期基本面趨勢判讀（請用表格列出短期 1~3 月營收動能、中期 2~4 季三率與 EPS、長期 1~3 年產業護城河與風險）
+### 5. 基本面估值水位與操作建議`;
   }
   function buildOutlookPrompt(ctx) {
     const { stockCode, stockName, industry, closePrice, revRows, finRows, diag, existingNote } = ctx;
@@ -4319,11 +4989,21 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多與配息／權重調整催化劑",
   "risks": "潛在風險（成分股集中、折溢價、利率或匯率影響）",
   "suggestedTargetPrice": 數字或null,
-  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
-  "suggestedStopLoss": 數字或null
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（對齊中期 2~4 季；無目標價填 null）",
+  "suggestedStopLoss": 數字或null,
+  "horizons": {
+    "short": { "bias": "bull | neutral | bear", "timeframe": "1~3個月", "summary": "短期價差/配息/籌碼觀察", "keyLevel": "短期支撐或壓力位" },
+    "medium": { "bias": "bull | neutral | bear", "timeframe": "2~4季", "summary": "中期成分產業循環或利率變化", "keyLevel": "中期觀察區間" },
+    "long": { "bias": "bull | neutral | bear", "timeframe": "1~3年+", "summary": "長期資產配置價值與結構風險", "keyLevel": "長期目標區間" }
+  },
+  "horizonTargets": {
+    "short": { "price": 數字或null, "basis": "短期(1~3個月)目標價估算依據" },
+    "medium": { "price": 數字或null, "basis": "中期(2~4季)目標價估算依據，須與 suggestedTargetPrice 一致" },
+    "long": { "price": 數字或null, "basis": "長期(1~3年+)目標價估算依據" }
+  }
 }
 
-輸出紀律：維持固定 JSON 欄位與型別，內容簡潔切題，禁止編造未提供的財報數字。` : `你是一位資深台股產業研究員，請針對 ${stockCode} ${stockName}（產業：${industry || "未分類"}，現價 ${closePrice || "--"} 元${asOfTag}）產出或更新投資研究筆記，並【只輸出嚴格 JSON】：
+輸出紀律：維持固定 JSON 欄位與型別，內容簡潔切題，禁止編造未提供的財報數字；horizonTargets 三期口徑須獨立且一致，若評估缺乏基本面估值模型，可改依技術支撐壓力區間估算或三期統一填 null，切勿只把中期設 null 卻片面沿用舊筆記機械乘數。` : `你是一位資深台股產業研究員，請針對 ${stockCode} ${stockName}（產業：${industry || "未分類"}，現價 ${closePrice || "--"} 元${asOfTag}）產出或更新投資研究筆記，並【只輸出嚴格 JSON】：
 ${PROMPT_INJECTION_RULE}
 
 參考數據：
@@ -4339,11 +5019,21 @@ ${PROMPT_INJECTION_RULE}
   "catalysts": "近期關鍵利多催化劑",
   "risks": "潛在風險與下修警訊",
   "suggestedTargetPrice": 數字或null,
-  "targetPriceBasis": "一句話簡述建議目標價的估算依據（如預估 EPS × 目標本益比、殖利率區間或前波壓力位；無目標價填 null）",
-  "suggestedStopLoss": 數字或null
+  "targetPriceBasis": "一句話簡述建議目標價的估算依據（對齊中期 2~4 季，如預估 EPS × 目標本益比；無目標價填 null）",
+  "suggestedStopLoss": 數字或null,
+  "horizons": {
+    "short": { "bias": "bull | neutral | bear", "timeframe": "1~3個月", "summary": "近1~3月營收動能與籌碼判讀", "keyLevel": "短期支撐或突破位" },
+    "medium": { "bias": "bull | neutral | bear", "timeframe": "2~4季", "summary": "未來2~4季三率/EPS與估值判讀", "keyLevel": "中期估值觀察位" },
+    "long": { "bias": "bull | neutral | bear", "timeframe": "1~3年+", "summary": "1~3年產業週期與競爭護城河", "keyLevel": "長期配置目標區" }
+  },
+  "horizonTargets": {
+    "short": { "price": 數字或null, "basis": "短期(1~3個月)目標價估算依據" },
+    "medium": { "price": 數字或null, "basis": "中期(2~4季)目標價估算依據，須與 suggestedTargetPrice 一致" },
+    "long": { "price": 數字或null, "basis": "長期(1~3年+)目標價估算依據" }
+  }
 }
 
-輸出紀律：維持固定 JSON 欄位與型別，內容簡潔切題，禁止編造未提供的財報數字。`;
+輸出紀律：維持固定 JSON 欄位與型別，內容簡潔切題，禁止編造未提供的財報數字；horizonTargets 三期口徑須獨立且一致，若評估缺乏基本面估值模型，可改依技術支撐壓力區間估算或三期統一填 null，切勿只把中期設 null 卻片面沿用舊筆記機械乘數。`;
   }
   function buildMarketPrompt(ctx) {
     const bundle = ctx?.bundle || {};
@@ -4373,12 +5063,20 @@ ${PROMPT_INJECTION_RULE}
     const wrappedNews = newsLines ? wrapUntrustedExternalData("台股頭條新聞", newsLines, { source: "public_news_feed", asOf: marketAsOf }) : "（尚無新聞）";
     const bridge = ctx?.bridge || {};
     const portfolioLine = bridge.available && bridge.holdingCount > 0 ? `目前本機持股共 ${bridge.holdingCount} 檔，現有股票市值約 NT$ ${Number(bridge.totalMarketValue || 0).toLocaleString("en-US")}` : "本機尚無持股或金庫尚未解鎖";
+    const taiexMultiH = calcMultiHorizonMetrics(bundle.taiex || [], null, bundle.marketInst || [], {
+      kind: "market",
+      decimals: 0,
+      instUnit: "億"
+    });
     return `你是客觀台股數據與技術指標研究助手，請根據下列前端精算的台股大盤、期貨、法人籌碼與新聞資訊進行綜合研判（禁止自創數據），並【只輸出嚴格 JSON 格式】（不可有其他說明文字）。
 ${PROMPT_INJECTION_RULE}
 ${marketAsOf ? `資料基準日：${marketAsOf}（來源：TWSE／TPEX／FinMind／公開新聞）
 ` : ""}
 【三指數技術面現況（前端精算）】
 ${idxSummary}
+
+【加權指數多週期量化結構（短／中／長，含週／月 K 聚合）】
+${taiexMultiH.promptSummaryText}
 
 【期現價差與權值／中小型結構】
 - 期現貨價差：${basisLine}
@@ -4415,6 +5113,11 @@ ${portfolioLine}
     "chips": { "status": "bull | neutral | bear", "note": "外資現貨＋期貨未平倉＋融資籌碼綜合判讀" },
     "macro": { "status": "bull | neutral | bear", "note": "美股四大指數／台積電 ADR 與期現貨價差影響" },
     "news": { "status": "bull | neutral | bear", "note": "近期台股重大新聞催化或風險" }
+  },
+  "horizons": {
+    "short": { "bias": "bull | neutral | bear", "timeframe": "1~4週", "summary": "短期指數動能與法人期現貨判讀", "keyLevel": "短線支撐/壓力點" },
+    "medium": { "bias": "bull | neutral | bear", "timeframe": "1~3個月", "summary": "中期季線/週K/權值vs櫃買結構", "keyLevel": "季線關鍵防守點" },
+    "long": { "bias": "bull | neutral | bear", "timeframe": "6~12個月+", "summary": "長期年線/月K/52週位階與總經背景", "keyLevel": "年線或長線防守點" }
   },
   "levels": {
     "taiex": { "support1": 整數, "support2": 整數, "resistance1": 整數, "resistance2": 整數 },
@@ -5590,6 +6293,9 @@ ${bullet}`;
     }
     if (kind === "tech") {
       if (parsed && typeof parsed === "object" && (parsed.stance || parsed.plan || parsed.score !== void 0)) {
+        const normH = normalizeHorizonsObject(parsed.horizons, "tech");
+        if (normH) parsed.horizons = normH;
+        else delete parsed.horizons;
         return {
           decision: parsed,
           modelTag: `${srcLabel}（貼回匯入）`,
@@ -5621,6 +6327,9 @@ ${bullet}`;
         if (typeof parsed.summary === "string") {
           parsed.summary = parsed.summary.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\\r/g, "\n").replace(/\r\n/g, "\n").trim();
         }
+        const normH = normalizeHorizonsObject(parsed.horizons, "market");
+        if (normH) parsed.horizons = normH;
+        else delete parsed.horizons;
         return {
           decision: parsed,
           modelTag: `${srcLabel}（貼回匯入）`,
@@ -5650,6 +6359,12 @@ ${bullet}`;
     }
     if (kind === "outlook") {
       if (parsed && typeof parsed === "object" && (parsed.thesis || parsed.outlook || parsed.catalysts || parsed.risks)) {
+        const normH = normalizeHorizonsObject(parsed.horizons, "outlook");
+        if (normH) parsed.horizons = normH;
+        else delete parsed.horizons;
+        const normHT = normalizeHorizonTargets(parsed.horizonTargets);
+        if (normHT) parsed.horizonTargets = normHT;
+        else delete parsed.horizonTargets;
         return {
           outlookObj: parsed,
           modelTag: `${srcLabel}（貼回匯入）`,
@@ -5982,6 +6697,9 @@ ${bullet}`;
     return s;
   }
   function headingToneClasses(title) {
+    if (/短、中、長期|多週期/.test(title)) {
+      return "border-l-4 border-cyan-500 bg-cyan-500/10 text-cyan-300";
+    }
     if (/風險|警訊|警示|停損|承壓|下修|隱憂|地雷/.test(title)) {
       return "border-l-4 border-amber-500 bg-amber-500/10 text-amber-300";
     }
@@ -5992,6 +6710,38 @@ ${bullet}`;
       return "border-l-4 border-violet-500 bg-violet-500/10 text-violet-300";
     }
     return "border-l-4 border-sky-500 bg-sky-500/10 text-sky-300";
+  }
+  var HORIZON_DISPLAY_DEFS = [
+    { key: "short", label: "短期", fallbackTf: "1~4週" },
+    { key: "medium", label: "中期", fallbackTf: "1~3個月" },
+    { key: "long", label: "長期", fallbackTf: "6~12個月+" }
+  ];
+  function renderHorizonsStripHtml(horizons, opts = {}) {
+    if (!horizons || typeof horizons !== "object") return "";
+    const cards = [];
+    for (const def of HORIZON_DISPLAY_DEFS) {
+      const item = horizons[def.key];
+      if (!item || typeof item !== "object") continue;
+      const bias = item.bias === "bull" ? "bull" : item.bias === "bear" ? "bear" : "neutral";
+      const badgeCls = bias === "bull" ? "rise-bg border" : bias === "bear" ? "fall-bg border" : "bg-amber-500/15 text-amber-300 border border-amber-500/35";
+      const badgeTxt = bias === "bull" ? "偏多" : bias === "bear" ? "偏空" : "中性";
+      const tfTxt = item.timeframe || def.fallbackTf;
+      const summary = String(item.summary || "--").trim();
+      const keyLevel = String(item.keyLevel || "").trim();
+      cards.push(
+        `<div class="horizon-card">
+        <div class="horizon-card-head">
+          <span class="horizon-card-title">${escapeHtml(def.label)}<span class="horizon-card-tf">（${escapeHtml(tfTxt)}）</span></span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded font-semibold ${badgeCls}">${badgeTxt}</span>
+        </div>
+        <p class="horizon-card-summary">${escapeHtml(summary)}</p>
+        ${keyLevel ? `<div class="horizon-card-level tabular-nums">${escapeHtml(keyLevel)}</div>` : ""}
+      </div>`
+      );
+    }
+    if (cards.length === 0) return "";
+    const heading = opts && opts.title ? `<div class="horizon-strip-title">${escapeHtml(opts.title)}</div>` : "";
+    return `<div class="horizon-strip">${heading}<div class="horizon-strip-grid">${cards.join("")}</div></div>`;
   }
   var VERTICAL_TABLE_FIRST_HEADERS = /^(?:項目|評估項目|月份|季度|因素|指標|風險項目|追蹤項目|估值方式|本益比|操作|觀察項目|日期|年度|期別|類別|維度|策略|情境|評分項目|指標名稱)$/;
   var VERTICAL_TABLE_HEADER_HINT = /^(?:項目|評估項目|數值|評價|核心原因|月份|季度|營收(?:[（(][^）)]+[）)])?|YoY|MoM|毛利率|營益率|營業利益率|淨利率|EPS|對毛利率影響|風險程度|分析|重要性|推算股價|相對.+|股數|說明|目前狀況|我的判斷|理想觀察方向|正面訊號|負面訊號|估值方式|本益比|日期|年度|期別|數值|指標|數值／評價|備註|趨勢|結果|原因|條件|目標|區間|比重|權重|成本|市值|報酬率|損益|單位|變化|增減)$/;
@@ -6976,7 +7726,19 @@ ${bullet}`;
     if (warnings.length > 0) sec3.push(warnings.map((w) => `- ⚠️ ${w}`).join("\n"));
     else sec3.push("- 目前未偵測到顯著三率惡化或連續營收年減警訊，後續持續追蹤月營收年增續航力與法說展望。");
     sections.push(sec3.join("\n"));
-    const sec4 = ["### 4. 基本面估值水位與持股操作建議"];
+    const shortBias = fp.all3PosYoy || fp.rLast && fp.rLast.yoyPct > 10 ? "偏多" : fp.all3NegYoy || fp.rLast && fp.rLast.yoyPct < -10 ? "偏空" : "中性";
+    const medBias = fp.gmYoy !== null && fp.omYoy !== null && fp.gmYoy > 0 && fp.omYoy > 0 ? "偏多" : fp.gmYoy !== null && fp.gmYoy <= -3 ? "偏空" : "中性";
+    const longBias = fp.grade === "A" || fp.grade === "B+" || fp.grade === "B" ? "偏多" : fp.grade === "D" ? "偏空" : "中性";
+    const sec4H = [
+      "### 4. 短、中、長期基本面趨勢判讀",
+      "| 週期 | 評估 | 核心觀察重點 |",
+      "| --- | --- | --- |",
+      `| 短期（1~3 個月） | **${shortBias}** | ${fp.rLast ? `最新月營收 YoY ${fmtPctSigned(fp.rLast.yoyPct)} / MoM ${fmtPctSigned(fp.rLast.momPct)}${fp.all3PosYoy ? "（連3月正年增）" : fp.all3NegYoy ? "（連3月年減）" : ""}` : "尚無月營收資料"} |`,
+      `| 中期（2~4 季） | **${medBias}** | ${fp.q0 ? `毛利率 ${fmtNumSafe(fp.q0.grossMargin, 2)}% / 營益率 ${fmtNumSafe(fp.q0.operatingMargin, 2)}% / EPS ${fmtNumSafe(fp.q0.eps, 2)} 元` : "尚無季度財報資料"} |`,
+      `| 長期（1~3 年+） | **${longBias}** | 綜合體質評級 **${fp.grade}（${fp.gradeLabel}）**${fp.pe !== null ? `，P/E ${fp.pe.toFixed(1)}x` : ""}，追蹤長線護城河與獲利延續性 |`
+    ];
+    sections.push(sec4H.join("\n"));
+    const sec4 = ["### 5. 基本面估值水位與持股操作建議"];
     if (fp.pe !== null) {
       let valDesc = "合理估值區間";
       if (fp.peg !== null) {
@@ -7579,6 +8341,7 @@ ${bullet}`;
       rationale = `本機依日線 ATR(${atr.toFixed(2)}) 警示：${weakTargetTxt}，空手切忌貿然接刀！${pullbackLow}～${pullbackHigh} 僅作為下檔止穩觀察區；須帶量站回 ${breakoutPrice} 確認止跌轉強，反彈壓力減碼看 ${takeProfit1} / ${takeProfit2}，跌破 ${stopLossPrice} 嚴格執行風控停損。${holdAction}`;
     }
     const tfNote = hasValidDailyOverride ? `（目前檢視 ${tf} K，快診基準已自動對齊日線以避免稀釋法人佔量比）` : "";
+    const multiH = calcMultiHorizonMetrics(baseCandles, baseInd, instRows, { kind: "tech" });
     return {
       decision: {
         stance,
@@ -7589,6 +8352,7 @@ ${bullet}`;
           volumePrice: { status: vpStatus, note: vpParts.join("；") || "量價表現溫和" },
           chips: { status: chipStatus, note: chipParts.join("；") || "籌碼面中性" }
         },
+        horizons: multiH.horizons,
         plan: {
           pullbackLow,
           pullbackHigh,
@@ -7608,8 +8372,8 @@ ${bullet}`;
   }
   function detectEtfSubtype(code, name, industry) {
     const txt = `${code || ""} ${name || ""} ${industry || ""}`;
-    if (/債|美債|公債|投資級|非投等|B$/i.test(txt)) return "bond";
-    if (/正2|反1|槓桿|反向|L$|R$/i.test(txt)) return "leveraged";
+    if (/正\s*2|反\s*1|槓桿|反向|\b00\d{3,4}[LR]\b/i.test(txt)) return "leveraged";
+    if (/債|美債|公債|投資級|非投等|\b00\d{3,4}[BD]\b/i.test(txt)) return "bond";
     if (/高股息|高息|優息|填息|息利/.test(txt)) return "dividend";
     return "equity";
   }
@@ -7638,6 +8402,11 @@ ${bullet}`;
       const maAnchor = diag?.ma60 && diag.ma60 < close ? diag.ma60 * 0.97 : diag?.ma20 && diag.ma20 < close ? diag.ma20 * 0.96 : close * stopFloor;
       const sugStop2 = close > 0 ? roundTwPrice(Math.min(close * (stopFloor + 0.03), Math.max(close * 0.82, maAnchor)), tickOpts) : null;
       const subThesis = sub === "bond" ? "屬債券型 ETF，核心邏輯在於利率下行資本利得與穩定票息收益，留意美債殖利率與新台幣匯率波動。" : sub === "dividend" ? "屬高股息型 ETF，核心價值在於現金流殖利率與填息續航力，留意成分股除息前後換股成本。" : sub === "leveraged" ? "屬槓桿／反向型交易工具 ETF，具複利耗損特性，僅適合短線波段操作、不宜長期抱單。" : "適合作為追蹤一籃子指數／主題之波段或定期配置標的。";
+      const etfShortTarget = close > 0 ? roundTwPrice(close * (1 + (upMult - 1) * 0.55), tickOpts) : null;
+      const etfLongTarget = close > 0 ? roundTwPrice(close * (1 + (upMult + posAdj - 1) * 1.65), tickOpts) : null;
+      const etfShortBias = diag?.bias20Pct !== null && diag?.bias20Pct > 0.5 ? "bull" : diag?.bias20Pct !== null && diag?.bias20Pct < -2 ? "bear" : "neutral";
+      const etfMedBias = diag?.bias60Pct !== null && diag?.bias60Pct > 0 ? "bull" : diag?.bias60Pct !== null && diag?.bias60Pct < -3 ? "bear" : "neutral";
+      const etfLongBias = sub === "leveraged" ? "neutral" : "bull";
       return {
         outlookObj: {
           thesis: `【本機資料彙整】${stockCode} ${stockName} 屬「${industry || "ETF"}」商品，現價 ${close || "--"} 元，52 週位階位於 ${posStr}。${subThesis}（實際選股規則與內扣費用請點上方「證交所 ETF e添富」與「MoneyDJ ETF」核對）。`,
@@ -7652,7 +8421,17 @@ ${bullet}`;
 3. 技術面若帶量跌破季線防守位須控管部位水位。`,
           suggestedTargetPrice: sugTarget2,
           suggestedStopLoss: sugStop2,
-          targetPriceBasis: targetPriceBasis2
+          targetPriceBasis: targetPriceBasis2,
+          horizons: {
+            short: { bias: etfShortBias, timeframe: "1~3個月", summary: `20MA 乖離 ${b20Str}，${instTxt}`, keyLevel: etfShortTarget ? `短目標 $${etfShortTarget}` : "--" },
+            medium: { bias: etfMedBias, timeframe: "2~4季", summary: `60MA 乖離 ${b60Str}，52週位階 ${posStr}`, keyLevel: sugTarget2 ? `中目標 $${sugTarget2}` : "--" },
+            long: { bias: etfLongBias, timeframe: "1~3年+", summary: sub === "bond" ? "著眼票息收益與利率循環配置價值" : sub === "leveraged" ? "槓反具複利耗損，僅建議短線交易" : "著眼長期指數成長與配息再投入", keyLevel: etfLongTarget ? `長目標 $${etfLongTarget}` : "--" }
+          },
+          horizonTargets: sugTarget2 !== null ? {
+            short: { price: etfShortTarget, basis: `${subLabel}短期(1~3個月)動能推算（${upMult.toFixed(2)}x 增幅之 55%）→ $${etfShortTarget}` },
+            medium: { price: sugTarget2, basis: targetPriceBasis2 },
+            long: { price: etfLongTarget, basis: `${subLabel}長期(1~3年+)配置推算（中線增幅 1.65x）→ $${etfLongTarget}` }
+          } : null
         },
         modelTag: "本機資料彙整（免 Key）",
         updatedAt: todayLocalISO(),
@@ -7702,6 +8481,11 @@ ${bullet}`;
       instTotal !== null && instTotal > 0 ? `2. ${instTxt}，法人籌碼偏多。` : "2. 觀察外資／投信買盤何時轉為連續淨買超。",
       fp.pe !== null ? `3. 目前本益比 ${fp.pe.toFixed(1)}x（動態估值中樞參考 ${fp.fairPeMid.toFixed(1)}x），獲利若上修具重評空間。` : "3. 追蹤虧轉盈或新產品放量帶來的評價修復機會。"
     ];
+    const shortTarget = close > 0 && sugTarget ? roundTwPrice(close + (sugTarget - close) * 0.55, tickOpts) : null;
+    const longTarget = close > 0 && sugTarget ? roundTwPrice(close + (sugTarget - close) * 1.7, tickOpts) : null;
+    const shortBias = fp.all3PosYoy || instTotal !== null && instTotal > 0 && diag?.bias20Pct >= 0 ? "bull" : fp.all3NegYoy || diag?.bias20Pct < -4 ? "bear" : "neutral";
+    const medBias = fp.gmYoy !== null && fp.omYoy !== null && fp.gmYoy > 0 && fp.omYoy > 0 ? "bull" : fp.gmYoy !== null && fp.gmYoy <= -3 ? "bear" : "neutral";
+    const longBias = fp.grade === "A" || fp.grade === "B+" || fp.grade === "B" ? "bull" : fp.grade === "D" ? "bear" : "neutral";
     return {
       outlookObj: {
         thesis: `【本機資料彙整】${stockCode} ${stockName}（產業：${industry || "未分類"}｜體質評級：${fp.grade} ${fp.gradeLabel}），現價 ${close || "--"} 元、52 週位階 ${posStr}。
@@ -7712,7 +8496,17 @@ ${bullet}`;
         risks: riskList.join("\n"),
         suggestedTargetPrice: sugTarget,
         suggestedStopLoss: sugStop,
-        targetPriceBasis
+        targetPriceBasis,
+        horizons: {
+          short: { bias: shortBias, timeframe: "1~3個月", summary: revLine, keyLevel: shortTarget ? `短目標 $${shortTarget}` : "--" },
+          medium: { bias: medBias, timeframe: "2~4季", summary: `體質評級 ${fp.grade}（${fp.gradeLabel}），${qLine}`, keyLevel: sugTarget ? `中目標 $${sugTarget}` : "--" },
+          long: { bias: longBias, timeframe: "1~3年+", summary: tierOutlook.slice(0, 60), keyLevel: longTarget ? `長目標 $${longTarget}` : "--" }
+        },
+        horizonTargets: sugTarget !== null ? {
+          short: { price: shortTarget, basis: `基準現價 $${close}｜短期(1~3個月)動能推算（中期漲幅之 55%），按台股檔位取整 → $${shortTarget}` },
+          medium: { price: sugTarget, basis: targetPriceBasis },
+          long: { price: longTarget, basis: `基準現價 $${close}｜長期(1~3年+)評價延伸推算（中期漲幅之 1.7x），按台股檔位取整 → $${longTarget}` }
+        } : null
       },
       modelTag: "本機資料彙整（免 Key）",
       updatedAt: todayLocalISO(),
@@ -8123,6 +8917,11 @@ ${bullet}`;
         `4. 本機部位提醒：目前帳務持有 ${bridge.holdingCount} 檔（市值約 NT$ ${mv.toLocaleString("en-US")}），請對照上述 ${recommendedExposureMin}%～${recommendedExposureMax}% 建議水位動態加減碼並檢視弱勢破線標的。`
       );
     }
+    const taiexMultiH = calcMultiHorizonMetrics(taiex, null, bundle.marketInst || [], {
+      kind: "market",
+      decimals: 0,
+      instUnit: "億"
+    });
     return {
       decision: {
         stance,
@@ -8137,6 +8936,7 @@ ${bullet}`;
           macro: { status: macroStatus, note: macroNotes.join("｜") || "尚無美股與價差資料" },
           news: { status: newsSent.status, note: newsSent.note }
         },
+        horizons: taiexMultiH.horizons,
         levels,
         actionPlan: planLines.join("\n"),
         breakdown,
@@ -8314,6 +9114,7 @@ ${bullet}`;
     isConcatenatedChartAxisNoise,
     renderAiReportHtml,
     renderStructuredPlanHtml,
+    renderHorizonsStripHtml,
     buildTechnicalPrompt,
     buildFinancialPrompt,
     buildOutlookPrompt,
@@ -8503,7 +9304,8 @@ ${bullet}`;
       if (!entry) return;
       const pop = ensurePopover();
       const lines = Array.isArray(entry.formulaLines) ? entry.formulaLines : [];
-      const formulaHtml = lines.length ? `<div class="tw-guide-formula-box">${lines.map((line) => `<div class="tw-guide-formula-line">${escapeHtml(line)}</div>`).join("")}</div>` : "";
+      const mathBlockHtml = entry.formulaMathHtml ? `<div class="tw-guide-math-box">${entry.formulaMathHtml}</div>` : "";
+      const formulaHtml = mathBlockHtml || lines.length ? `<div class="tw-guide-formula-box">${mathBlockHtml}${lines.map((line) => `<div class="tw-guide-formula-line">${escapeHtml(line)}</div>`).join("")}</div>` : "";
       const tipHtml = entry.tip ? `<div class="tw-guide-tip">💡 ${escapeHtml(entry.tip)}</div>` : "";
       pop.innerHTML = `<div class="tw-guide-popover-head"><div class="tw-guide-popover-title">${escapeHtml(entry.title || "計算說明")}</div><button type="button" class="tw-guide-close-btn" data-guide-close="1" aria-label="關閉說明">✕</button></div><div class="tw-guide-popover-summary">${escapeHtml(entry.summary || "")}</div>` + formulaHtml + tipHtml;
       pop.classList.remove("hidden");
@@ -8781,7 +9583,7 @@ ${bullet}`;
   var AI_PROVIDER_ORDER = ["gemini", "claude", "openai", "ollama", "gemini_web", "chatgpt_web", "claude_web", "local"];
   var MAX_TECH_CACHE_STOCKS = 40;
   var MAX_FIN_QA_HISTORY_ITEMS = 60;
-  var fmtNum = (v, d = 2) => Number.isFinite(v) ? Number(v).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d }) : "--";
+  var fmtNum2 = (v, d = 2) => Number.isFinite(v) ? Number(v).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d }) : "--";
   var fmtInt = (v) => Number.isFinite(v) ? Math.round(v).toLocaleString("zh-TW") : "--";
   var pnlClass = (v) => !Number.isFinite(v) || Math.abs(v) < 1e-6 ? "text-slate-400" : v > 0 ? "rise-text" : "fall-text";
   function showToast(msg, type = "info") {
@@ -9239,10 +10041,15 @@ ${bullet}`;
     const preserveUserFields = Boolean(opts && opts.preserveUserFields);
     const hasActive = Boolean(bucket.activeProvider && bucket.byProvider[bucket.activeProvider]);
     const prevEntry = bucket.byProvider[prov] || null;
-    const hasNewTarget = o.suggestedTargetPrice !== void 0 && o.suggestedTargetPrice !== null && o.suggestedTargetPrice !== "" && Number.isFinite(Number(o.suggestedTargetPrice));
+    const hasNewTarget = o.suggestedTargetPrice !== void 0 && o.suggestedTargetPrice !== null && o.suggestedTargetPrice !== "" && Number.isFinite(Number(o.suggestedTargetPrice)) && Number(o.suggestedTargetPrice) > 0;
+    const explicitTargetField = Object.prototype.hasOwnProperty.call(o, "suggestedTargetPrice") || Object.prototype.hasOwnProperty.call(o, "horizonTargets");
+    const medFallbackPrice = !hasNewTarget && o.horizonTargets && o.horizonTargets.medium && Number.isFinite(Number(o.horizonTargets.medium.price)) && Number(o.horizonTargets.medium.price) > 0 ? Number(o.horizonTargets.medium.price) : null;
+    const resolvedEntryTarget = hasNewTarget ? Number(o.suggestedTargetPrice) : medFallbackPrice;
+    const hasEntryTarget = resolvedEntryTarget !== null;
     const rawBasis = typeof o.targetPriceBasis === "string" ? o.targetPriceBasis.trim() : "";
+    const fallbackNoTargetBasis = !hasEntryTarget && o.horizonTargets && o.horizonTargets.medium && o.horizonTargets.medium.basis ? String(o.horizonTargets.medium.basis).trim() : "";
     const modelTag = meta.modelTag || AI_PROVIDER_META[prov]?.label || prov;
-    const keepsPrevTopTarget = !preserveUserFields && cur.targetPrice !== null && cur.targetPrice !== void 0 && cur.targetPrice !== "";
+    const keepsPrevTopTarget = !preserveUserFields && !explicitTargetField && cur.targetPrice !== null && cur.targetPrice !== void 0 && cur.targetPrice !== "";
     const entry = {
       provider: prov,
       modelTag,
@@ -9250,10 +10057,12 @@ ${bullet}`;
       outlook: preserveUserFields ? o.outlook || "" : o.outlook || cur.outlook || "",
       catalysts: preserveUserFields ? o.catalysts || "" : o.catalysts || cur.catalysts || "",
       risks: preserveUserFields ? o.risks || "" : o.risks || cur.risks || "",
-      targetPrice: preserveUserFields ? o.suggestedTargetPrice ?? null : o.suggestedTargetPrice ?? cur.targetPrice ?? null,
-      targetPriceSource: hasNewTarget ? prov : keepsPrevTopTarget ? cur.targetPriceSource || "" : "",
-      targetPriceModelTag: hasNewTarget ? modelTag : keepsPrevTopTarget ? cur.targetPriceModelTag || "" : "",
-      targetPriceBasis: hasNewTarget ? rawBasis : keepsPrevTopTarget ? cur.targetPriceBasis || "" : "",
+      targetPrice: resolvedEntryTarget,
+      targetPriceSource: hasEntryTarget ? prov : "",
+      targetPriceModelTag: hasEntryTarget ? modelTag : "",
+      targetPriceBasis: rawBasis || fallbackNoTargetBasis || "",
+      horizons: o.horizons || null,
+      horizonTargets: o.horizonTargets || null,
       stopLossPrice: preserveUserFields ? o.suggestedStopLoss ?? null : o.suggestedStopLoss ?? cur.stopLossPrice ?? null,
       outlookSources: meta.sources || [],
       outlookSearchQueries: meta.searchQueries || [],
@@ -9285,17 +10094,27 @@ ${bullet}`;
         outlookActiveProvider: nextActive
       };
     } else {
+      const nextTopTarget = keepsPrevTopTarget ? cur.targetPrice : entry.targetPrice;
+      const nextTopSource = keepsPrevTopTarget ? cur.targetPriceSource || "" : entry.targetPriceSource;
+      const nextTopModelTag = keepsPrevTopTarget ? cur.targetPriceModelTag || "" : entry.targetPriceModelTag;
+      const nextTopBasis = keepsPrevTopTarget ? cur.targetPriceBasis || "" : entry.targetPriceBasis;
+      const nextTopUpdatedAt = hasEntryTarget ? entry.updatedAt : keepsPrevTopTarget ? cur.targetPriceUpdatedAt || cur.updatedAt || entry.updatedAt : "";
+      const nextTopHorizon = hasEntryTarget ? ["short", "medium", "long"].includes(cur.targetPriceHorizon) && bucket.activeProvider === prov ? cur.targetPriceHorizon : "medium" : keepsPrevTopTarget ? cur.targetPriceHorizon || "" : "";
+      const nextTopHorizonTargets = keepsPrevTopTarget ? cur.horizonTargets || null : entry.horizonTargets;
       notesAll[code] = {
         ...cur,
         thesis: entry.thesis,
         outlook: entry.outlook,
         catalysts: entry.catalysts,
         risks: entry.risks,
-        targetPrice: entry.targetPrice,
-        targetPriceSource: entry.targetPriceSource,
-        targetPriceModelTag: entry.targetPriceModelTag,
-        targetPriceBasis: entry.targetPriceBasis,
-        targetPriceUpdatedAt: hasNewTarget ? entry.updatedAt : cur.targetPriceUpdatedAt || entry.updatedAt,
+        targetPrice: nextTopTarget,
+        targetPriceSource: nextTopSource,
+        targetPriceModelTag: nextTopModelTag,
+        targetPriceBasis: nextTopBasis,
+        targetPriceUpdatedAt: nextTopUpdatedAt,
+        targetPriceHorizon: nextTopHorizon,
+        horizons: entry.horizons || cur.horizons || null,
+        horizonTargets: nextTopHorizonTargets,
         stopLossPrice: entry.stopLossPrice,
         outlookSources: entry.outlookSources,
         outlookSearchQueries: entry.outlookSearchQueries,
@@ -9314,17 +10133,22 @@ ${bullet}`;
     const bucket = getOutlookCacheBucket(cur);
     const entry = bucket.byProvider[prov];
     if (!entry) return false;
+    const entryTp = Number(entry.targetPrice);
+    const hasEntryTp = Number.isFinite(entryTp) && entryTp > 0;
     notesAll[code] = {
       ...cur,
       thesis: entry.thesis ?? "",
       outlook: entry.outlook ?? "",
       catalysts: entry.catalysts ?? "",
       risks: entry.risks ?? "",
-      targetPrice: entry.targetPrice ?? null,
-      targetPriceSource: entry.targetPriceSource || (Number(entry.targetPrice) > 0 ? prov : ""),
-      targetPriceModelTag: entry.targetPriceModelTag || entry.modelTag || "",
+      targetPrice: hasEntryTp ? entryTp : null,
+      targetPriceSource: hasEntryTp ? entry.targetPriceSource || prov : "",
+      targetPriceModelTag: hasEntryTp ? entry.targetPriceModelTag || entry.modelTag || "" : "",
       targetPriceBasis: entry.targetPriceBasis || "",
-      targetPriceUpdatedAt: entry.updatedAt || "",
+      targetPriceUpdatedAt: hasEntryTp ? entry.updatedAt || "" : "",
+      targetPriceHorizon: hasEntryTp ? entry.horizonTargets ? "medium" : "legacy" : "",
+      horizons: entry.horizons || null,
+      horizonTargets: entry.horizonTargets || null,
       stopLossPrice: entry.stopLossPrice ?? null,
       outlookSources: entry.outlookSources || [],
       outlookSearchQueries: entry.outlookSearchQueries || [],
@@ -10117,10 +10941,10 @@ ${bullet}`;
       const c = candles[i];
       const meta = MKT_META[marketState2.selectedKey] || MKT_META.taiex;
       const d = meta.decimals;
-      const volStr = marketState2.selectedKey === "tx" ? `${fmtInt(c.volume)}口` : `${fmtNum(c.volume, 1)}億`;
+      const volStr = marketState2.selectedKey === "tx" ? `${fmtInt(c.volume)}口` : `${fmtNum2(c.volume, 1)}億`;
       const parts = [
         `<span class="text-slate-200">${c.time}</span>`,
-        `O:<span class="text-slate-200">${fmtNum(c.open, d)}</span> H:<span class="text-slate-200">${fmtNum(c.high, d)}</span> L:<span class="text-slate-200">${fmtNum(c.low, d)}</span> C:<span class="${c.close >= c.open ? "rise-text" : "fall-text"}">${fmtNum(c.close, d)}</span>`,
+        `O:<span class="text-slate-200">${fmtNum2(c.open, d)}</span> H:<span class="text-slate-200">${fmtNum2(c.high, d)}</span> L:<span class="text-slate-200">${fmtNum2(c.low, d)}</span> C:<span class="${c.close >= c.open ? "rise-text" : "fall-text"}">${fmtNum2(c.close, d)}</span>`,
         `量:${volStr}`
       ];
       if (ind.ma5[i] !== null) parts.push(`<span style="color:#f59e0b">MA5:${ind.ma5[i].toFixed(d)}</span>`);
@@ -10196,7 +11020,7 @@ ${bullet}`;
             <span class="text-[11px] text-slate-400 font-mono">${spanTag}</span>
           </div>
           <div class="flex items-baseline gap-2 tabular-nums">
-            <span class="text-lg sm:text-xl font-bold ${pnlClass(chg)}">${fmtNum(last.close, d)}</span>
+            <span class="text-lg sm:text-xl font-bold ${pnlClass(chg)}">${fmtNum2(last.close, d)}</span>
             <span class="text-xs font-semibold ${pnlClass(chg)}">${chg >= 0 ? "+" : ""}${chg.toFixed(d)} (${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%)</span>
           </div>` : `<span class="text-sm text-slate-400">${meta.name}：尚無可用 K 線資料</span>`;
       }
@@ -10492,7 +11316,7 @@ ${bullet}`;
           const chgPct = diag?.changePct || 0;
           const d = meta.decimals;
           const txTag = s.key === "tx" ? marketState2.txSession === "after_market" ? "(夜盤)" : "(日盤)" : "";
-          headEl.innerHTML = last ? `<span>${meta.name}${txTag}</span> <span class="${pnlClass(chgPct)} font-mono ml-1.5">${fmtNum(last.close, d)} (${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%)</span>` : `<span>${meta.name}${txTag}（無資料）</span>`;
+          headEl.innerHTML = last ? `<span>${meta.name}${txTag}</span> <span class="${pnlClass(chgPct)} font-mono ml-1.5">${fmtNum2(last.close, d)} (${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%)</span>` : `<span>${meta.name}${txTag}（無資料）</span>`;
         }
         if (!mainEl || !volEl) continue;
         mainEl.innerHTML = "";
@@ -10684,7 +11508,7 @@ ${bullet}`;
       const b60 = d.bias60Pct !== null ? `${d.bias60Pct >= 0 ? "+" : ""}${d.bias60Pct.toFixed(2)}%` : "--";
       const vRatioStr = d.volRatio !== null ? `${d.volRatio.toFixed(2)}x` : "--";
       const instTotal = d.inst5d ? d.inst5d.totalLots : null;
-      const holdSub = state2.holding && state2.holding.shares > 0 ? `本機持股 ${fmtInt(state2.holding.shares)}股｜均價 ${fmtNum(state2.holding.avgCost, 2)}` : `成交量 ${fmtInt(d.volumeLots)} 張（${d.date}）`;
+      const holdSub = state2.holding && state2.holding.shares > 0 ? `本機持股 ${fmtInt(state2.holding.shares)}股｜均價 ${fmtNum2(state2.holding.avgCost, 2)}` : `成交量 ${fmtInt(d.volumeLots)} 張（${d.date}）`;
       const stockLabel = state2.bundle ? `${state2.bundle.code} ${state2.bundle.name}` : state2.code;
       const marketTag = state2.bundle?.market || "TWSE";
       grid.innerHTML = `
@@ -10694,7 +11518,7 @@ ${bullet}`;
           <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-mono shrink-0">${escapeHtml(marketTag)}</span>
         </div>
         <div class="flex items-baseline gap-2 mt-1.5 tabular-nums">
-          <span class="text-xl sm:text-2xl font-bold ${pnlClass(d.change)}">${fmtNum(d.close, 2)}</span>
+          <span class="text-xl sm:text-2xl font-bold ${pnlClass(d.change)}">${fmtNum2(d.close, 2)}</span>
           <span class="text-xs font-semibold ${pnlClass(d.change)}">${chgSigned} (${chgPctSigned})</span>
         </div>
         <div class="text-[11px] text-slate-400 mt-1.5 truncate tabular-nums">${escapeHtml(holdSub)}</div>
@@ -10709,8 +11533,8 @@ ${bullet}`;
           <div class="h-full bg-gradient-to-r from-emerald-500 via-sky-500 to-rose-500" style="width:${posPct}%"></div>
         </div>
         <div class="flex justify-between text-[11px] text-slate-400 mt-2 tabular-nums">
-          <span>低 ${fmtNum(d.low52, 2)}</span>
-          <span>高 ${fmtNum(d.high52, 2)}</span>
+          <span>低 ${fmtNum2(d.low52, 2)}</span>
+          <span>高 ${fmtNum2(d.high52, 2)}</span>
         </div>
       </div>
 
@@ -10720,7 +11544,7 @@ ${bullet}`;
           <span class="text-lg font-bold ${pnlClass(d.bias20Pct)}">${b20}</span>
           <span class="text-sm font-semibold ${pnlClass(d.bias60Pct)}">/ ${b60}</span>
         </div>
-        <div class="text-[11px] text-slate-400 mt-2 tabular-nums">月線 ${d.ma20 ? fmtNum(d.ma20, 2) : "--"} ｜ 季線 ${d.ma60 ? fmtNum(d.ma60, 2) : "--"}</div>
+        <div class="text-[11px] text-slate-400 mt-2 tabular-nums">月線 ${d.ma20 ? fmtNum2(d.ma20, 2) : "--"} ｜ 季線 ${d.ma60 ? fmtNum2(d.ma60, 2) : "--"}</div>
       </div>
 
       <div class="rounded-2xl card-surface p-4">
@@ -10788,7 +11612,7 @@ ${bullet}`;
       outEl.innerHTML = `
       <div class="flex justify-between">
         <span class="text-slate-400">停損風險控管上限</span>
-        <span class="font-semibold text-amber-400">最多虧損 $${fmtInt(maxLossAmt)}（每股風險 $${fmtNum(riskPerShare, 2)}）</span>
+        <span class="font-semibold text-amber-400">最多虧損 $${fmtInt(maxLossAmt)}（每股風險 $${fmtNum2(riskPerShare, 2)}）</span>
       </div>
       <div class="flex justify-between">
         <span class="text-slate-400">建議總買進股數 / 投入資金</span>
@@ -10891,6 +11715,7 @@ ${bullet}`;
             <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-1">${lightBadge(res.volumePrice?.status, "量價面")}<div class="text-[11px] text-slate-400">${escapeHtml(res.volumePrice?.note || "--")}</div></div>
             <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 space-y-1">${lightBadge(res.chips?.status, "籌碼面")}<div class="text-[11px] text-slate-400">${escapeHtml(res.chips?.note || "--")}</div></div>
           </div>
+          ${renderHorizonsStripHtml(dec.horizons, { title: "短、中、長期趨勢並列" })}
           ${renderScoreBreakdownHtml(dec.breakdown, score, dec.methodology)}
           ${renderGroundingSourcesHtml(saved.sources, saved.searchQueries)}
           <p class="text-[11px] text-slate-500 pt-1">※ 僅供個人研究參考，不構成投資顧問建議</p>
@@ -11169,11 +11994,11 @@ ${bullet}`;
         const noteHtml = !isLong ? escapeHtml(noteStr) : isExp ? `<div class="whitespace-normal break-words">${escapeHtml(noteStr)} <span class="text-sky-400 text-[10px] ml-1">收合 ▴</span></div>` : `<div class="flex items-center gap-1 max-w-[200px]"><span class="truncate text-slate-400">${escapeHtml(noteStr)}</span><span class="text-[10px] text-sky-400 shrink-0">展開 ▾</span></div>`;
         return `<tr class="hover:bg-slate-800/40">
               <td class="py-1.5 px-2 font-mono font-semibold">${escapeHtml(q.period)}</td>
-              <td class="py-1.5 px-2 text-right tabular-nums">${fmtNum(q.revenue, 2)}</td>
-              <td class="py-1.5 px-2 text-right tabular-nums">${q.grossMargin !== null ? fmtNum(q.grossMargin, 2) + "%" : "--"}</td>
-              <td class="py-1.5 px-2 text-right tabular-nums">${q.operatingMargin !== null ? fmtNum(q.operatingMargin, 2) + "%" : "--"}</td>
-              <td class="py-1.5 px-2 text-right tabular-nums">${q.netMargin !== null ? fmtNum(q.netMargin, 2) + "%" : "--"}</td>
-              <td class="py-1.5 px-2 text-right tabular-nums font-semibold ${pnlClass(q.eps)}">${fmtNum(q.eps, 2)}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums">${fmtNum2(q.revenue, 2)}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums">${q.grossMargin !== null ? fmtNum2(q.grossMargin, 2) + "%" : "--"}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums">${q.operatingMargin !== null ? fmtNum2(q.operatingMargin, 2) + "%" : "--"}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums">${q.netMargin !== null ? fmtNum2(q.netMargin, 2) + "%" : "--"}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums font-semibold ${pnlClass(q.eps)}">${fmtNum2(q.eps, 2)}</td>
               <td class="py-1.5 px-2 ${isLong ? "cursor-pointer fin-note-expand" : ""}" data-note-key="${escapeHtml(noteKey)}">${noteHtml}</td>
             </tr>`;
       }).join("") : `<tr><td colspan="7" class="py-6 text-center text-slate-400">查無季度財報資料（ETF 或資料暫缺，可點右上角「+ 手動補錄季報」）</td></tr>`;
@@ -11276,28 +12101,263 @@ ${bullet}`;
       const sl = Number(note.stopLossPrice);
       document.getElementById("noteTargetMargin").innerHTML = tp > 0 && closePrice > 0 ? `現價距目標價空間：<span class="${pnlClass((tp - closePrice) / closePrice)} font-bold">${(tp - closePrice) / closePrice * 100 >= 0 ? "+" : ""}${((tp - closePrice) / closePrice * 100).toFixed(2)}%</span>` : "尚未設定目標價";
       const originBox = document.getElementById("noteTargetOriginBox");
-      if (originBox) {
-        const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
-        if (tpMeta.targetPrice || tpMeta.alternatives.length > 0) {
-          const activeHtml = tpMeta.targetPrice ? `<div class="flex flex-wrap items-center gap-1.5">
-              <span class="tp-origin-badge ${tpMeta.badgeClass}">${tpMeta.icon} ${escapeHtml(tpMeta.label)}</span>
-              ${tpMeta.modelTag && tpMeta.modelTag !== tpMeta.label ? `<span class="text-[10px] text-slate-400">${escapeHtml(tpMeta.modelTag)}</span>` : ""}
-              ${tpMeta.updatedAt ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tpMeta.updatedAt)}</span>` : ""}
-            </div>
-            <div class="tp-origin-note-basis">${escapeHtml(tpMeta.basis)}</div>` : `<div class="text-[10px] text-slate-400">目前未設定個人目標價（以下為既有快取參考價）：</div>`;
-          const altHtml = tpMeta.alternatives.length > 1 || tpMeta.alternatives.length === 1 && tpMeta.alternatives[0].provider !== tpMeta.sourceKey ? `<div class="tp-origin-note-alts">
-                <div class="tp-origin-note-alts-title">本機／AI 目標價對照（${tpMeta.hasBothLocalAndAi ? "本機與 AI 皆有紀錄" : `共 ${tpMeta.alternatives.length} 組`}）</div>
-                ${tpMeta.alternatives.map(
-            (alt) => `<div class="tp-origin-note-alt-row">
-                      <span class="font-medium">${alt.icon} ${escapeHtml(alt.shortLabel)}</span>
-                      <span class="tabular-nums font-semibold">$${fmtNum(alt.targetPrice, 1)}${alt.isActive ? ' <span class="text-[10px] text-emerald-400">採用中</span>' : ""}</span>
-                    </div>
-                    <div class="tp-origin-note-alt-basis">${escapeHtml(alt.targetPriceBasis)}</div>`
-          ).join("")}
-              </div>` : "";
-          originBox.innerHTML = `${activeHtml}${altHtml}`;
-          originBox.classList.remove("hidden");
+      const quickBar = document.getElementById("noteHorizonQuickBar");
+      const outHorizonsBox = document.getElementById("outlookHorizonsBox");
+      const targetSourceBadge = document.getElementById("noteTargetSourceBadge");
+      const targetBasisToggle = document.getElementById("noteTargetBasisToggle");
+      const targetBasisPanel = document.getElementById("noteTargetBasisPanel");
+      const stopSourceBadge = document.getElementById("noteStopSourceBadge");
+      const stopQuickBar = document.getElementById("noteStopQuickBar");
+      const tpMeta = resolveTargetPriceMeta({ code, analysis: bridgeStock?.analysis || null }, notesAll);
+      if (targetSourceBadge) {
+        if (tpMeta.targetPrice) {
+          const hSuffix = tpMeta.horizonShort ? `·${tpMeta.horizonShort}` : "";
+          targetSourceBadge.className = `tp-origin-badge ${tpMeta.badgeClass}`;
+          targetSourceBadge.textContent = `${tpMeta.icon} ${tpMeta.shortLabel}${hSuffix}`;
+        } else if (tpMeta.activeProviderLabel) {
+          targetSourceBadge.className = "tp-compare-chip";
+          targetSourceBadge.textContent = "目前來源未設";
         } else {
+          targetSourceBadge.className = "hidden";
+          targetSourceBadge.textContent = "";
+        }
+      }
+      const hTargets = tpMeta.activeHorizonTargets;
+      const activeProvKey = tpMeta.sourceKey || tpMeta.activeProviderKey || "";
+      const applyActiveHorizon = (hk) => {
+        const picked = hTargets?.[hk];
+        if (!picked || !(Number(picked.price) > 0)) return;
+        const freshAll = loadAllNotes();
+        const cur = freshAll[code] || {};
+        const byProv = cur.outlookByProvider && typeof cur.outlookByProvider === "object" ? cur.outlookByProvider : {};
+        const provEntry = activeProvKey && byProv[activeProvKey] ? byProv[activeProvKey] : null;
+        freshAll[code] = {
+          ...cur,
+          targetPrice: picked.price,
+          targetPriceSource: activeProvKey || cur.targetPriceSource || "",
+          targetPriceModelTag: provEntry?.targetPriceModelTag || provEntry?.modelTag || cur.targetPriceModelTag || "",
+          targetPriceHorizon: hk,
+          targetPriceBasis: picked.basis || cur.targetPriceBasis || "",
+          targetPriceUpdatedAt: todayLocalISO(),
+          updatedAt: todayLocalISO()
+        };
+        saveAllNotes(freshAll);
+        renderAnalysisTab();
+        showToast(`已套用「${HORIZON_META[hk].label}」目標價 $${fmtNum2(picked.price, 1)}`, "success");
+      };
+      if (quickBar) {
+        if (hTargets) {
+          quickBar.innerHTML = HORIZON_KEYS.map((hk) => {
+            const hm = HORIZON_META[hk];
+            const item = hTargets[hk];
+            if (item && Number(item.price) > 0) {
+              const active = Boolean(tpMeta.targetPrice) && tpMeta.horizonKey === hk;
+              const tipAttr = item.basis ? ` title="${escapeHtml(item.basis)}"` : "";
+              return `<button type="button" data-note-horizon="${hk}" class="note-horizon-pill${active ? " is-active" : ""}"${tipAttr}>${hm.shortLabel} $${fmtNum2(item.price, 1)}${active ? " ✓" : ""}</button>`;
+            }
+            return `<span class="note-horizon-pill opacity-45 cursor-default">${hm.shortLabel} 未設</span>`;
+          }).join("");
+          quickBar.classList.remove("hidden");
+          quickBar.querySelectorAll("[data-note-horizon]").forEach((btn) => {
+            btn.addEventListener("click", () => applyActiveHorizon(btn.dataset.noteHorizon));
+          });
+        } else if (!tpMeta.targetPrice && tpMeta.activeProviderLabel) {
+          quickBar.innerHTML = `<span class="text-[11px] text-slate-400">目前來源三期均未設目標價（可手動輸入或展開下方對照切換）</span>`;
+          quickBar.classList.remove("hidden");
+        } else {
+          quickBar.innerHTML = "";
+          quickBar.classList.add("hidden");
+        }
+      }
+      if (targetBasisToggle && targetBasisPanel) {
+        const hDetails = Array.isArray(tpMeta.activeHorizonDetails) ? tpMeta.activeHorizonDetails : [];
+        const hasNoTargetNotes = Array.isArray(tpMeta.noTargetNotes) && tpMeta.noTargetNotes.length > 0;
+        const basisHtml = hDetails.length > 0 ? hDetails.map((it) => {
+          const isAct = Boolean(tpMeta.targetPrice) && tpMeta.horizonKey === it.key;
+          const basisText = it.basis || (it.price ? "未附估算依據" : "未提供說明");
+          if (it.price && Number(it.price) > 0) {
+            return `<button type="button" class="tp-basis-row${isAct ? " is-active" : ""}" data-basis-pick-h="${it.key}">
+                  <div class="tp-basis-row-head">
+                    <span class="tp-basis-row-tag">${escapeHtml(it.shortLabel)}：</span>
+                    <span class="tp-basis-row-price tabular-nums">$${fmtNum2(it.price, 1)}${isAct ? " ✓" : ""}</span>
+                  </div>
+                  <div class="tp-basis-row-text">${escapeHtml(basisText)}</div>
+                </button>`;
+          }
+          return `<div class="tp-basis-row is-disabled">
+                <div class="tp-basis-row-head">
+                  <span class="tp-basis-row-tag">${escapeHtml(it.shortLabel)}：</span>
+                  <span class="tp-basis-row-price text-slate-400">未設</span>
+                </div>
+                <div class="tp-basis-row-text">${escapeHtml(basisText)}</div>
+              </div>`;
+        }).join("") : tpMeta.targetPrice ? tpMeta.basis ? `<div>${escapeHtml(tpMeta.basis)}</div>` : "" : hasNoTargetNotes ? tpMeta.noTargetNotes.map((it) => `<div>• <strong class="text-slate-300">${escapeHtml(it.label)}：</strong>${escapeHtml(it.basis)}</div>`).join("") : tpMeta.noTargetReason ? `<div>${escapeHtml(tpMeta.noTargetReason)}</div>` : "";
+        if (basisHtml) {
+          const wasBasisOpen = !targetBasisPanel.classList.contains("hidden");
+          const labelBase = tpMeta.targetPrice || hDetails.some((d) => d.price > 0) ? "ⓘ 估算依據" : "ⓘ 未設原因";
+          const syncToggleText = (isOpen) => {
+            targetBasisToggle.textContent = `${labelBase} ${isOpen ? "▴" : "▾"}`;
+            targetBasisToggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          };
+          syncToggleText(wasBasisOpen);
+          targetBasisToggle.classList.remove("hidden");
+          targetBasisPanel.innerHTML = basisHtml;
+          targetBasisPanel.classList.toggle("hidden", !wasBasisOpen);
+          targetBasisPanel.querySelectorAll("[data-basis-pick-h]").forEach((btn) => {
+            btn.addEventListener("click", () => applyActiveHorizon(btn.dataset.basisPickH));
+          });
+          targetBasisToggle.onclick = () => {
+            const nextOpen = targetBasisPanel.classList.contains("hidden");
+            targetBasisPanel.classList.toggle("hidden", !nextOpen);
+            syncToggleText(nextOpen);
+          };
+        } else {
+          targetBasisToggle.classList.add("hidden");
+          targetBasisToggle.setAttribute("aria-expanded", "false");
+          targetBasisToggle.onclick = null;
+          targetBasisPanel.innerHTML = "";
+          targetBasisPanel.classList.add("hidden");
+        }
+      }
+      const stopRef = tpMeta.activeStopLossRef || null;
+      if (stopSourceBadge) {
+        if (stopRef && sl > 0 && Math.abs(sl - stopRef.price) < 1e-6) {
+          stopSourceBadge.className = "tp-compare-chip is-emerald";
+          stopSourceBadge.textContent = `${stopRef.icon} ${stopRef.shortLabel} 建議`;
+        } else if (sl > 0) {
+          stopSourceBadge.className = "tp-compare-chip";
+          stopSourceBadge.textContent = "已設定";
+        } else {
+          stopSourceBadge.className = "hidden";
+          stopSourceBadge.textContent = "";
+        }
+      }
+      if (stopQuickBar) {
+        if (stopRef && stopRef.price > 0) {
+          const isApplied = sl > 0 && Math.abs(sl - stopRef.price) < 1e-6;
+          stopQuickBar.innerHTML = `<button type="button" id="btnApplySuggestedStop" class="note-horizon-pill${isApplied ? " is-active" : ""}">${isApplied ? `建議防守 $${fmtNum2(stopRef.price, 1)} ✓` : `套用 ${escapeHtml(stopRef.shortLabel)} 建議 $${fmtNum2(stopRef.price, 1)}`}</button>`;
+          stopQuickBar.classList.remove("hidden");
+          const applyBtn = stopQuickBar.querySelector("#btnApplySuggestedStop");
+          if (applyBtn) {
+            applyBtn.addEventListener("click", () => {
+              const freshAll = loadAllNotes();
+              const cur = freshAll[code] || {};
+              freshAll[code] = {
+                ...cur,
+                stopLossPrice: stopRef.price,
+                updatedAt: todayLocalISO()
+              };
+              saveAllNotes(freshAll);
+              renderAnalysisTab();
+              showToast(`已套用「${stopRef.shortLabel}」建議停損／觀察價 $${fmtNum2(stopRef.price, 1)}`, "success");
+            });
+          }
+        } else {
+          stopQuickBar.innerHTML = "";
+          stopQuickBar.classList.add("hidden");
+        }
+      }
+      if (outHorizonsBox) {
+        const hHtml = renderHorizonsStripHtml(tpMeta.horizons, { title: "基本面短、中、長期趨勢並列（唯讀檢視，不影響下方手寫筆記）" });
+        outHorizonsBox.innerHTML = hHtml;
+        outHorizonsBox.classList.toggle("hidden", !hHtml);
+      }
+      if (originBox) {
+        const refs = Array.isArray(tpMeta.allProviderRefs) ? tpMeta.allProviderRefs : [];
+        if (refs.length > 0) {
+          const wasOpen = Boolean(originBox.open);
+          const pricedCount = refs.filter((r) => r.hasAnyPrice).length;
+          const unpricedCount = refs.length - pricedCount;
+          const countText = `共 ${refs.length} 源：${pricedCount} 源有參考價${unpricedCount > 0 ? `、${unpricedCount} 源未設` : ""}`;
+          const rowsHtml = refs.map((ref, idx) => {
+            const rightHtml = ref.horizonTargets ? HORIZON_KEYS.map((hk) => {
+              const hm = HORIZON_META[hk];
+              const hItem = ref.horizonTargets[hk];
+              if (hItem && Number(hItem.price) > 0) {
+                const isCombo = ref.isActive && tpMeta.horizonKey === hk;
+                const tipAttr = hItem.basis ? ` title="${escapeHtml(hItem.basis)}"` : "";
+                return `<button type="button" data-alt-pick-prov="${escapeHtml(ref.provider)}" data-alt-pick-h="${hk}" class="note-horizon-pill${isCombo ? " is-active" : ""}"${tipAttr}>${hm.shortLabel} $${fmtNum2(hItem.price, 1)}${isCombo ? " ✓" : ""}</button>`;
+              }
+              return `<span class="tp-compare-empty-pill">${hm.shortLabel} 未設</span>`;
+            }).join("") : ref.targetPrice ? `<button type="button" data-alt-pick-prov="${escapeHtml(ref.provider)}" data-alt-pick-h="legacy" class="note-horizon-pill${ref.isActive ? " is-active" : ""}">單價 $${fmtNum2(ref.targetPrice, 1)}${ref.isActive ? " ✓" : ""}</button>` : `<span class="tp-compare-empty-pill">三期均未設</span>`;
+            const basisPieces = [];
+            if (Array.isArray(ref.noTargetNotes) && ref.noTargetNotes.length > 0) {
+              for (const n of ref.noTargetNotes) {
+                basisPieces.push(`<div>• <strong>${escapeHtml(n.label)}：</strong>${escapeHtml(n.basis)}</div>`);
+              }
+            } else if (ref.targetPriceBasis) {
+              basisPieces.push(`<div>${escapeHtml(ref.targetPriceBasis)}</div>`);
+            }
+            const hasBasis = basisPieces.length > 0;
+            const statusChips = [];
+            if (ref.isActive) statusChips.push('<span class="tp-compare-chip is-emerald">採用中</span>');
+            else if (ref.isSelectedProvider) statusChips.push('<span class="tp-compare-chip">目前檢視</span>');
+            if (ref.isLegacy) statusChips.push('<span class="tp-compare-chip is-amber">舊格式</span>');
+            const tsShort = ref.updatedAt ? ref.updatedAt.slice(5, 16) : "";
+            return `<div class="tp-compare-item">
+              <div class="tp-compare-row">
+                <div class="tp-compare-prov">
+                  <span class="font-medium">${ref.icon} ${escapeHtml(ref.shortLabel)}</span>
+                  ${statusChips.join("")}
+                  ${tsShort ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(tsShort)}</span>` : ""}
+                </div>
+                <div class="tp-compare-pills">
+                  ${rightHtml}
+                  ${hasBasis ? `<button type="button" class="tp-compare-basis-btn" data-compare-basis-idx="${idx}" title="檢視此來源說明／估算依據" aria-expanded="false">ⓘ</button>` : ""}
+                </div>
+              </div>
+              ${hasBasis ? `<div class="hidden tp-compare-basis-drawer" data-compare-basis-panel="${idx}">${basisPieces.join("")}</div>` : ""}
+            </div>`;
+          }).join("");
+          originBox.innerHTML = `<summary class="tp-compare-summary">📊 各家來源目標價對照（${escapeHtml(countText)}｜點此展開比較與切換）</summary>
+          <div class="tp-compare-list">${rowsHtml}</div>`;
+          originBox.open = wasOpen;
+          originBox.classList.remove("hidden");
+          originBox.querySelectorAll("[data-compare-basis-idx]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const idx = btn.dataset.compareBasisIdx;
+              const panel = originBox.querySelector(`[data-compare-basis-panel="${idx}"]`);
+              if (!panel) return;
+              const nextOpen = panel.classList.contains("hidden");
+              panel.classList.toggle("hidden", !nextOpen);
+              btn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+              btn.classList.toggle("is-open", nextOpen);
+            });
+          });
+          originBox.querySelectorAll("[data-alt-pick-prov]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const pKey = btn.dataset.altPickProv;
+              const hk = btn.dataset.altPickH;
+              const targetRef = refs.find((r) => r.provider === pKey);
+              if (!targetRef) return;
+              const isLegacyPick = hk === "legacy";
+              const picked = isLegacyPick ? targetRef.targetPrice ? { price: targetRef.targetPrice, basis: targetRef.targetPriceBasis } : null : targetRef.horizonTargets?.[hk];
+              if (!picked || !(Number(picked.price) > 0)) return;
+              const freshAll = loadAllNotes();
+              const cur = freshAll[code] || {};
+              const byProv = cur.outlookByProvider && typeof cur.outlookByProvider === "object" ? cur.outlookByProvider : {};
+              const provEntry = byProv[pKey] || null;
+              freshAll[code] = {
+                ...cur,
+                targetPrice: Number(picked.price),
+                targetPriceSource: pKey,
+                targetPriceModelTag: provEntry?.targetPriceModelTag || provEntry?.modelTag || targetRef.modelTag || pKey,
+                targetPriceHorizon: isLegacyPick ? "legacy" : hk,
+                targetPriceBasis: picked.basis || targetRef.targetPriceBasis || "",
+                targetPriceUpdatedAt: provEntry?.updatedAt || todayLocalISO(),
+                outlookActiveProvider: pKey,
+                horizons: provEntry?.horizons || cur.horizons || null,
+                horizonTargets: provEntry?.horizonTargets || cur.horizonTargets || null,
+                updatedAt: todayLocalISO()
+              };
+              saveAllNotes(freshAll);
+              renderAnalysisTab();
+              const hLabel = isLegacyPick ? "單一目標價" : HORIZON_META[hk].label;
+              showToast(`已切換為 ${targetRef.shortLabel}「${hLabel}」$${fmtNum2(picked.price, 1)}`, "success");
+            });
+          });
+        } else {
+          originBox.open = false;
           originBox.innerHTML = "";
           originBox.classList.add("hidden");
         }
@@ -12227,21 +13287,24 @@ ${bullet}`;
             targetPriceSource: "",
             targetPriceModelTag: "",
             targetPriceBasis: "",
-            targetPriceUpdatedAt: ""
+            targetPriceUpdatedAt: "",
+            targetPriceHorizon: ""
           };
         } else if (prevTp === null || Math.abs(nextTp - prevTp) > 1e-6) {
           tpOriginFields = {
             targetPriceSource: "manual",
             targetPriceModelTag: "手動設定",
             targetPriceBasis: "由使用者於看盤頁「個人目標價」欄位手動輸入並儲存",
-            targetPriceUpdatedAt: todayLocalISO()
+            targetPriceUpdatedAt: todayLocalISO(),
+            targetPriceHorizon: "manual"
           };
         } else {
           tpOriginFields = {
             targetPriceSource: curNote.targetPriceSource || "",
             targetPriceModelTag: curNote.targetPriceModelTag || "",
             targetPriceBasis: curNote.targetPriceBasis || "",
-            targetPriceUpdatedAt: curNote.targetPriceUpdatedAt || curNote.updatedAt || ""
+            targetPriceUpdatedAt: curNote.targetPriceUpdatedAt || curNote.updatedAt || "",
+            targetPriceHorizon: curNote.targetPriceHorizon || ""
           };
         }
         notesAll[state2.code] = {
@@ -12475,12 +13538,12 @@ ${bullet}`;
         const bg = u.changePct > 0 ? "rise-bg" : u.changePct < 0 ? "fall-bg" : "bg-slate-800 text-slate-300 border-slate-700";
         const sign = u.changePct >= 0 ? "+" : "";
         const diffSign = u.change >= 0 ? "+" : "";
-        const tip = `${u.label} (${u.symbol}) 昨收 ${fmtNum(u.close, 2)}，漲跌 ${diffSign}${fmtNum(u.change, 2)} (${sign}${u.changePct.toFixed(2)}%)｜交易日 ${u.date}`;
+        const tip = `${u.label} (${u.symbol}) 昨收 ${fmtNum2(u.close, 2)}，漲跌 ${diffSign}${fmtNum2(u.change, 2)} (${sign}${u.changePct.toFixed(2)}%)｜交易日 ${u.date}`;
         return `
           <div title="${escapeHtml(tip)}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 tabular-nums">
             <span class="font-semibold text-slate-200">${escapeHtml(u.label)}</span>
             <span class="text-[10px] font-mono text-slate-400">${escapeHtml(u.symbol)}</span>
-            <span class="font-bold text-slate-100">${fmtNum(u.close, 2)}</span>
+            <span class="font-bold text-slate-100">${fmtNum2(u.close, 2)}</span>
             <span class="px-1.5 py-0.5 rounded border text-[11px] font-semibold ${bg}">${sign}${u.changePct.toFixed(2)}%</span>
           </div>`;
       }).join("");
@@ -12522,7 +13585,7 @@ ${bullet}`;
         const chgPct = diag?.changePct || 0;
         const sign = chg >= 0 ? "+" : "";
         const d = meta.decimals;
-        const volText = k === "tx" ? `成交量 ${fmtInt(last.volume)} 口 ｜ OI ${fmtInt(last.openInterest || 0)}（${last.contractDate}）` : `成交金額 ${fmtNum(last.volume, 1)} 億元（${last.time}）`;
+        const volText = k === "tx" ? `成交量 ${fmtInt(last.volume)} 口 ｜ OI ${fmtInt(last.openInterest || 0)}（${last.contractDate}）` : `成交金額 ${fmtNum2(last.volume, 1)} 億元（${last.time}）`;
         const maBadge = diag?.ma20 && diag?.ma60 ? diag.close >= diag.ma20 && diag.close >= diag.ma60 ? '<span class="px-1.5 py-0.5 rounded rise-bg border text-[10px] font-semibold">站上月／季線</span>' : diag.close >= diag.ma20 ? '<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[10px]">月線之上</span>' : '<span class="px-1.5 py-0.5 rounded fall-bg border text-[10px] font-semibold">位於月線下</span>' : "";
         const txTag = k === "tx" ? ` (${marketState2.txSession === "after_market" ? "夜盤" : "日盤"})` : "";
         return `
@@ -12535,7 +13598,7 @@ ${bullet}`;
               ${maBadge}
             </div>
             <div class="flex items-baseline gap-2.5 mt-2 tabular-nums">
-              <span class="text-2xl font-bold ${pnlClass(chg)}">${fmtNum(last.close, d)}</span>
+              <span class="text-2xl font-bold ${pnlClass(chg)}">${fmtNum2(last.close, d)}</span>
               <span class="text-xs font-semibold ${pnlClass(chg)}">${sign}${chg.toFixed(d)} (${sign}${chgPct.toFixed(2)}%)</span>
             </div>
             <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 mt-2 tabular-nums">
@@ -12572,7 +13635,7 @@ ${bullet}`;
             <span class="text-xl font-bold ${pnlClass(basis.points)}">${basis.points >= 0 ? "+" : ""}${basis.points.toFixed(1)}</span>
             <span class="text-xs font-semibold ${pnlClass(basis.points)}">(${basis.pct >= 0 ? "+" : ""}${basis.pct.toFixed(2)}%)</span>
           </div>
-          <div class="text-[11px] text-slate-400 mt-2 tabular-nums">台指 ${fmtNum(basis.txClose, 0)} vs 加權 ${fmtNum(basis.taiexClose, 0)}（${basis.date}）</div>
+          <div class="text-[11px] text-slate-400 mt-2 tabular-nums">台指 ${fmtNum2(basis.txClose, 0)} vs 加權 ${fmtNum2(basis.taiexClose, 0)}（${basis.date}）</div>
         </div>` : `<div class="rounded-2xl card-surface p-4"><div class="text-xs text-slate-400">期現貨正逆價差</div><div class="text-xs text-slate-500 mt-3">暫無同步日期資料</div></div>`;
       const rs = b.relativeStrength || {};
       const d5 = rs.diff5dPct;
@@ -12634,7 +13697,7 @@ ${bullet}`;
             <span class="font-mono text-[10px] text-slate-400">${escapeHtml(latestM.date)}</span>
           </div>
           <div class="flex items-baseline gap-2 mt-1.5 tabular-nums">
-            <span class="text-xl font-bold text-slate-100">${latestM.marginYi !== null ? fmtNum(latestM.marginYi, 1) + " 億" : "--"}</span>
+            <span class="text-xl font-bold text-slate-100">${latestM.marginYi !== null ? fmtNum2(latestM.marginYi, 1) + " 億" : "--"}</span>
             <span class="text-xs font-semibold ${pnlClass(latestM.marginDiffYi)}">${latestM.marginDiffYi !== null ? `${latestM.marginDiffYi >= 0 ? "+" : ""}${latestM.marginDiffYi.toFixed(1)} 億` : ""}</span>
           </div>
           <div class="text-[11px] text-slate-400 mt-2 tabular-nums">融券餘額 ${latestM.shortBalance !== null ? fmtInt(latestM.shortBalance) + " 張" : "--"}</div>
@@ -12758,6 +13821,8 @@ ${bullet}`;
             </div>`;
       }).join("")}
       </div>
+
+      ${renderHorizonsStripHtml(d.horizons, { title: "短、中、長期大盤趨勢並列" })}
 
       <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-2">
         <div class="font-bold text-slate-200">具體盤勢與部位執行建議</div>
@@ -15390,7 +16455,7 @@ ollama pull qwen2.5:7b</pre>
         ${state.holding && state.holding.shares > 0 ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">本機庫存 ${fmtInt(state.holding.shares)} 股</span>` : ""}
       </div>
       <div class="flex items-baseline gap-2 tabular-nums">
-        <span class="text-lg sm:text-xl font-bold ${pnlClass(chg)}">${fmtNum(state.diag.close, 2)}</span>
+        <span class="text-lg sm:text-xl font-bold ${pnlClass(chg)}">${fmtNum2(state.diag.close, 2)}</span>
         <span class="text-xs font-semibold ${pnlClass(chg)}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%)</span>
       </div>
     `;
@@ -15722,8 +16787,8 @@ ollama pull qwen2.5:7b</pre>
             summary: "衡量目前收盤價在過去一年高低區間內的相對位置（0% 最接近低點，100% 最接近高點）。",
             formulaLines: [
               `標的：${nameLabel}`,
-              `收盤 ${fmtNum(d.close, 2)} ｜ 52W 低 ${fmtNum(d.low52, 2)} ~ 高 ${fmtNum(d.high52, 2)}`,
-              `位階 = (${fmtNum(d.close, 2)} − ${fmtNum(d.low52, 2)}) ÷ (${fmtNum(d.high52, 2)} − ${fmtNum(d.low52, 2)}) ≈ ${pos}%`
+              `收盤 ${fmtNum2(d.close, 2)} ｜ 52W 低 ${fmtNum2(d.low52, 2)} ~ 高 ${fmtNum2(d.high52, 2)}`,
+              `位階 = (${fmtNum2(d.close, 2)} − ${fmtNum2(d.low52, 2)}) ÷ (${fmtNum2(d.high52, 2)} − ${fmtNum2(d.low52, 2)}) ≈ ${pos}%`
             ],
             tip: "搭配均線乖離率與法人籌碼一起判讀，避免單看高檔或低檔位置。"
           };
@@ -15733,8 +16798,8 @@ ollama pull qwen2.5:7b</pre>
             title: "20MA 月線 / 60MA 季線乖離率",
             summary: "表示目前收盤價偏離月線與季線的百分比，用來評估短中期過熱或超跌程度。",
             formulaLines: [
-              `20MA = ${d.ma20 ? fmtNum(d.ma20, 2) : "--"} → 乖離 ${d.bias20Pct !== null && d.bias20Pct !== void 0 ? `${d.bias20Pct >= 0 ? "+" : ""}${d.bias20Pct.toFixed(2)}%` : "--"}`,
-              `60MA = ${d.ma60 ? fmtNum(d.ma60, 2) : "--"} → 乖離 ${d.bias60Pct !== null && d.bias60Pct !== void 0 ? `${d.bias60Pct >= 0 ? "+" : ""}${d.bias60Pct.toFixed(2)}%` : "--"}`,
+              `20MA = ${d.ma20 ? fmtNum2(d.ma20, 2) : "--"} → 乖離 ${d.bias20Pct !== null && d.bias20Pct !== void 0 ? `${d.bias20Pct >= 0 ? "+" : ""}${d.bias20Pct.toFixed(2)}%` : "--"}`,
+              `60MA = ${d.ma60 ? fmtNum2(d.ma60, 2) : "--"} → 乖離 ${d.bias60Pct !== null && d.bias60Pct !== void 0 ? `${d.bias60Pct >= 0 ? "+" : ""}${d.bias60Pct.toFixed(2)}%` : "--"}`,
               "乖離率 = (收盤價 − 均線) ÷ 均線 × 100%"
             ]
           };
@@ -15778,7 +16843,7 @@ ollama pull qwen2.5:7b</pre>
             title: "台指期現貨正逆價差",
             summary: "台指期價格減去加權指數現貨：正價差偏樂觀，逆價差常反映除息或避險情緒。",
             formulaLines: [
-              `台指期 ${fmtNum(bs.txClose, 0)} − 加權 ${fmtNum(bs.taiexClose, 0)} = ${bs.points >= 0 ? "+" : ""}${bs.points.toFixed(1)} 點`,
+              `台指期 ${fmtNum2(bs.txClose, 0)} − 加權 ${fmtNum2(bs.taiexClose, 0)} = ${bs.points >= 0 ? "+" : ""}${bs.points.toFixed(1)} 點`,
               `價差百分比 = ${bs.pct >= 0 ? "+" : ""}${bs.pct.toFixed(2)}%`
             ]
           };

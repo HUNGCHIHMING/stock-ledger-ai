@@ -603,6 +603,7 @@ export function buildDemoNotes(nowDate = new Date()) {
       code: '2330',
       name: '台積電',
       targetPrice: 1250,
+      targetPriceHorizon: 'medium',
       targetPriceSource: 'gemini',
       targetPriceModelTag: '[示範模擬] Gemini',
       targetPriceBasis: gemini2330Basis,
@@ -612,6 +613,11 @@ export function buildDemoNotes(nowDate = new Date()) {
       outlook: '未來兩季 AI 加速器需求持續強勁，觀察資本支出節奏與匯率變化。',
       catalysts: '法說會上修展望、新世代 AI 晶片量產、海外晶圓廠良率爬坡。',
       risks: '地緣政治變數、終端消費電子復甦偏緩、美元走弱影響毛利。',
+      horizons: {
+        short: { bias: 'bull', timeframe: '1~3個月', summary: '先進封裝產能持續放量，短線籌碼偏多', keyLevel: '短目標 $1,140' },
+        medium: { bias: 'bull', timeframe: '2~4季', summary: 'AI 加速器需求支撐毛利率維持高檔', keyLevel: '中目標 $1,250' },
+        long: { bias: 'bull', timeframe: '1~3年+', summary: '2nm 放量與全球晶圓代工護城河明確', keyLevel: '長目標 $1,420' },
+      },
       outlookActiveProvider: 'gemini',
       outlookByProvider: {
         gemini: {
@@ -619,6 +625,16 @@ export function buildDemoNotes(nowDate = new Date()) {
           modelTag: '[示範模擬] Gemini',
           targetPrice: 1250,
           targetPriceBasis: gemini2330Basis,
+          horizons: {
+            short: { bias: 'bull', timeframe: '1~3個月', summary: '先進封裝產能持續放量，短線籌碼偏多', keyLevel: '短目標 $1,140' },
+            medium: { bias: 'bull', timeframe: '2~4季', summary: 'AI 加速器需求支撐毛利率維持高檔', keyLevel: '中目標 $1,250' },
+            long: { bias: 'bull', timeframe: '1~3年+', summary: '2nm 放量與全球晶圓代工護城河明確', keyLevel: '長目標 $1,420' },
+          },
+          horizonTargets: {
+            short: { price: 1140, basis: '短線(1~3個月)動能與前高壓力參考 → $1,140' },
+            medium: { price: 1250, basis: gemini2330Basis },
+            long: { price: 1420, basis: '長期(1~3年+)反映 2nm 放量與 AI 長期成長 → $1,420' },
+          },
           updatedAt: todayRef,
         },
         local: {
@@ -626,6 +642,11 @@ export function buildDemoNotes(nowDate = new Date()) {
           modelTag: '本機診斷引擎（免 Key）',
           targetPrice: 1210,
           targetPriceBasis: local2330Basis,
+          horizonTargets: {
+            short: { price: 1120, basis: '基本面 A 短線動能推算 → $1,120' },
+            medium: { price: 1210, basis: local2330Basis },
+            long: { price: 1360, basis: '基本面 A 長期成長區間推算 → $1,360' },
+          },
           updatedAt: todayRef,
         },
       },
@@ -651,6 +672,7 @@ export function buildDemoNotes(nowDate = new Date()) {
       code: '2317',
       name: '鴻海',
       targetPrice: 255,
+      targetPriceHorizon: 'medium',
       targetPriceSource: 'local',
       targetPriceModelTag: '本機診斷引擎（免 Key）',
       targetPriceBasis: local2317Basis,
@@ -660,6 +682,11 @@ export function buildDemoNotes(nowDate = new Date()) {
       outlook: '留意融資水位變化，波段操作優先分批降槓桿鎖定利潤。',
       catalysts: '伺服器月營收續創新高、電動車代工新客戶公布。',
       risks: '消費性產品季節性淡季、供應鏈組裝良率與毛利率稀釋。',
+      horizons: {
+        short: { bias: 'neutral', timeframe: '1~3個月', summary: '短線留意融資水位與區間震盪', keyLevel: '短目標 $232' },
+        medium: { bias: 'bull', timeframe: '2~4季', summary: 'AI 伺服器機櫃放量改善獲利結構', keyLevel: '中目標 $255' },
+        long: { bias: 'bull', timeframe: '1~3年+', summary: 'AI 基礎設施與電動車代工雙引擎', keyLevel: '長目標 $295' },
+      },
       outlookActiveProvider: 'local',
       outlookByProvider: {
         local: {
@@ -667,6 +694,16 @@ export function buildDemoNotes(nowDate = new Date()) {
           modelTag: '本機診斷引擎（免 Key）',
           targetPrice: 255,
           targetPriceBasis: local2317Basis,
+          horizons: {
+            short: { bias: 'neutral', timeframe: '1~3個月', summary: '短線留意融資水位與區間震盪', keyLevel: '短目標 $232' },
+            medium: { bias: 'bull', timeframe: '2~4季', summary: 'AI 伺服器機櫃放量改善獲利結構', keyLevel: '中目標 $255' },
+            long: { bias: 'bull', timeframe: '1~3年+', summary: 'AI 基礎設施與電動車代工雙引擎', keyLevel: '長目標 $295' },
+          },
+          horizonTargets: {
+            short: { price: 232, basis: '基本面 B 短線動能推算 → $232' },
+            medium: { price: 255, basis: local2317Basis },
+            long: { price: 295, basis: '基本面 B 長期成長區間推算 → $295' },
+          },
           updatedAt: todayRef,
         },
       },

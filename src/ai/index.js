@@ -83,6 +83,7 @@ import {
   isConcatenatedChartAxisNoise,
   renderAiReportHtml,
   renderStructuredPlanHtml,
+  renderHorizonsStripHtml,
 } from './renderer.js';
 import {
   extractKeyLevels,
@@ -290,6 +291,7 @@ export {
   isConcatenatedChartAxisNoise,
   renderAiReportHtml,
   renderStructuredPlanHtml,
+  renderHorizonsStripHtml,
   extractKeyLevels,
   roundTwPrice,
   calcSimpleAtr,
@@ -349,6 +351,7 @@ export const AI = {
   isConcatenatedChartAxisNoise,
   renderAiReportHtml,
   renderStructuredPlanHtml,
+  renderHorizonsStripHtml,
   buildTechnicalPrompt,
   buildFinancialPrompt,
   buildOutlookPrompt,

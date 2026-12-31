@@ -57,6 +57,9 @@ export function highlightInlineSemantics(escapedLine) {
 }
 
 export function headingToneClasses(title) {
+  if (/短、中、長期|多週期/.test(title)) {
+    return 'border-l-4 border-cyan-500 bg-cyan-500/10 text-cyan-300';
+  }
   if (/風險|警訊|警示|停損|承壓|下修|隱憂|地雷/.test(title)) {
     return 'border-l-4 border-amber-500 bg-amber-500/10 text-amber-300';
   }
@@ -67,6 +70,45 @@ export function headingToneClasses(title) {
     return 'border-l-4 border-violet-500 bg-violet-500/10 text-violet-300';
   }
   return 'border-l-4 border-sky-500 bg-sky-500/10 text-sky-300';
+}
+
+const HORIZON_DISPLAY_DEFS = [
+  { key: 'short', label: '短期', fallbackTf: '1~4週' },
+  { key: 'medium', label: '中期', fallbackTf: '1~3個月' },
+  { key: 'long', label: '長期', fallbackTf: '6~12個月+' },
+];
+
+export function renderHorizonsStripHtml(horizons, opts = {}) {
+  if (!horizons || typeof horizons !== 'object') return '';
+  const cards = [];
+  for (const def of HORIZON_DISPLAY_DEFS) {
+    const item = horizons[def.key];
+    if (!item || typeof item !== 'object') continue;
+    const bias = item.bias === 'bull' ? 'bull' : item.bias === 'bear' ? 'bear' : 'neutral';
+    const badgeCls =
+      bias === 'bull'
+        ? 'rise-bg border'
+        : bias === 'bear'
+          ? 'fall-bg border'
+          : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+    const badgeTxt = bias === 'bull' ? '偏多' : bias === 'bear' ? '偏空' : '中性';
+    const tfTxt = item.timeframe || def.fallbackTf;
+    const summary = String(item.summary || '--').trim();
+    const keyLevel = String(item.keyLevel || '').trim();
+    cards.push(
+      `<div class="horizon-card">
+        <div class="horizon-card-head">
+          <span class="horizon-card-title">${escapeHtml(def.label)}<span class="horizon-card-tf">（${escapeHtml(tfTxt)}）</span></span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded font-semibold ${badgeCls}">${badgeTxt}</span>
+        </div>
+        <p class="horizon-card-summary">${escapeHtml(summary)}</p>
+        ${keyLevel ? `<div class="horizon-card-level tabular-nums">${escapeHtml(keyLevel)}</div>` : ''}
+      </div>`,
+    );
+  }
+  if (cards.length === 0) return '';
+  const heading = opts && opts.title ? `<div class="horizon-strip-title">${escapeHtml(opts.title)}</div>` : '';
+  return `<div class="horizon-strip">${heading}<div class="horizon-strip-grid">${cards.join('')}</div></div>`;
 }
 
 const VERTICAL_TABLE_FIRST_HEADERS = /^(?:項目|評估項目|月份|季度|因素|指標|風險項目|追蹤項目|估值方式|本益比|操作|觀察項目|日期|年度|期別|類別|維度|策略|情境|評分項目|指標名稱)$/;

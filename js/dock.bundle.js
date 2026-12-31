@@ -1015,6 +1015,25 @@
     return modelIds;
   }
 
+  // src/indicators/horizons.js
+  var HORIZON_TIMEFRAMES = Object.freeze({
+    tech: {
+      short: "1~4週",
+      medium: "1~3個月",
+      long: "6~12個月+"
+    },
+    outlook: {
+      short: "1~3個月",
+      medium: "2~4季",
+      long: "1~3年+"
+    },
+    market: {
+      short: "1~4週",
+      medium: "1~3個月",
+      long: "6~12個月+"
+    }
+  });
+
   // src/ai/prompts.js
   var MODEL_ADVISOR_WEB_META = Object.freeze({
     gemini: {
@@ -3048,9 +3067,9 @@ ollama pull qwen2.5:7b</pre>
   }
 
   // src/shared/version.js
-  var APP_VERSION = "v1.1.1";
-  var APP_VERSION_NUM = "1.1.1";
-  var APP_BUILD_DATE = "2026-12-30" ? "2026-12-30" : "dev";
+  var APP_VERSION = "v1.2.0";
+  var APP_VERSION_NUM = "1.2.0";
+  var APP_BUILD_DATE = "2026-12-31" ? "2026-12-31" : "dev";
   var APP_NAME = "stock-ledger-ai";
   var APP_AUTHOR = "Alan";
   var APP_EMAIL = "";
@@ -3890,6 +3909,12 @@ ollama pull qwen2.5:7b</pre>
       isAi: false
     }
   });
+  var HORIZON_META = Object.freeze({
+    short: { key: "short", shortLabel: "短", label: "短期", range: "1~3個月" },
+    medium: { key: "medium", shortLabel: "中", label: "中期", range: "2~4季" },
+    long: { key: "long", shortLabel: "長", label: "長期", range: "1~3年+" }
+  });
+  var HORIZON_KEYS = Object.freeze(["short", "medium", "long"]);
   var PROVIDER_DISPLAY_ORDER = Object.freeze([
     "gemini",
     "claude",
@@ -3955,9 +3980,65 @@ ollama pull qwen2.5:7b</pre>
     }
     return "讀取自帳務本舊欄位（stock.analysis），看盤頁尚未建立此股研究筆記；前往「看盤 → 基本面與展望」儲存或清空目標價後將自動改以看盤頁為準。";
   }
-  function resolveTargetPriceMeta(stock, notesByCode) {
+  function normalizeHorizonTargetsMap(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    let hasAny = false;
+    for (const hk of HORIZON_KEYS) {
+      const item = raw[hk];
+      if (!item) continue;
+      const p = typeof item === "object" ? toPosPrice(item.price ?? item.targetPrice) : toPosPrice(item);
+      if (p === null) continue;
+      out[hk] = {
+        price: p,
+        basis: typeof item === "object" ? String(item.basis || item.note || "").trim() : ""
+      };
+      hasAny = true;
+    }
+    return hasAny ? out : null;
+  }
+  function extractNoTargetNotes(rawHorizonTargets) {
+    const notes = [];
+    if (!rawHorizonTargets || typeof rawHorizonTargets !== "object" || Array.isArray(rawHorizonTargets)) {
+      return notes;
+    }
+    for (const hk of HORIZON_KEYS) {
+      const it = rawHorizonTargets[hk];
+      if (it && typeof it === "object" && String(it.basis || it.note || "").trim()) {
+        notes.push({
+          key: hk,
+          label: HORIZON_META[hk].label,
+          basis: String(it.basis || it.note).trim()
+        });
+      }
+    }
+    return notes;
+  }
+  function buildHorizonDetails(rawHorizonTargets) {
+    const details = [];
+    if (!rawHorizonTargets || typeof rawHorizonTargets !== "object" || Array.isArray(rawHorizonTargets)) {
+      return details;
+    }
+    for (const hk of HORIZON_KEYS) {
+      const it = rawHorizonTargets[hk];
+      if (!it) continue;
+      const price = typeof it === "object" ? toPosPrice(it.price ?? it.targetPrice) : toPosPrice(it);
+      const basis = typeof it === "object" ? String(it.basis || it.note || "").trim() : "";
+      if (price === null && !basis) continue;
+      details.push({
+        key: hk,
+        shortLabel: HORIZON_META[hk].shortLabel,
+        label: HORIZON_META[hk].label,
+        price,
+        basis
+      });
+    }
+    return details;
+  }
+  function resolveTargetPriceMeta(stock, notesByCode, opts = {}) {
+    const horizonOverride = opts && ["short", "medium", "long"].includes(opts.horizonOverride) ? opts.horizonOverride : null;
     const { analysis, fromNotes } = resolveStockAnalysis(stock, notesByCode);
-    const targetPrice = toPosPrice(analysis.targetPrice);
+    let targetPrice = toPosPrice(analysis.targetPrice);
     const rawByProv = analysis.outlookByProvider && typeof analysis.outlookByProvider === "object" && !Array.isArray(analysis.outlookByProvider) ? analysis.outlookByProvider : {};
     const byProv = {};
     for (const [rawKey, val] of Object.entries(rawByProv)) {
@@ -3970,14 +4051,42 @@ ollama pull qwen2.5:7b</pre>
       ...PROVIDER_DISPLAY_ORDER.filter((k) => Boolean(byProv[k])),
       ...Object.keys(byProv).filter((k) => !PROVIDER_DISPLAY_ORDER.includes(k))
     ];
+    const activeProvHint = normalizeSourceKey(analysis.outlookActiveProvider);
     const alternatives = [];
+    const allProviderRefs = [];
     for (const provKey of orderedKeys) {
       const rec = byProv[provKey];
-      const tp = toPosPrice(rec.targetPrice);
-      if (tp === null) continue;
+      const hTargets = normalizeHorizonTargetsMap(rec.horizonTargets);
+      const tp = toPosPrice(rec.targetPrice) ?? (hTargets?.medium?.price || null);
+      const hasAnyPrice = Boolean(tp !== null || hTargets);
       const pMeta = getMetaOrFallback(provKey);
       const recModelTag = String(rec.targetPriceModelTag || rec.modelTag || pMeta.label || "").trim();
-      const recBasis = String(rec.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(provKey, recModelTag);
+      const rawRecBasis = String(rec.targetPriceBasis || "").trim();
+      const recBasis = rawRecBasis || (hasAnyPrice ? getDefaultTargetPriceBasis(provKey, recModelTag) : "");
+      const updatedAt2 = String(rec.updatedAt || "").trim();
+      const noTargetNotes = extractNoTargetNotes(rec.horizonTargets);
+      const stopLossPrice = toPosPrice(rec.stopLossPrice);
+      allProviderRefs.push({
+        provider: provKey,
+        icon: pMeta.icon,
+        shortLabel: pMeta.shortLabel,
+        label: pMeta.label,
+        badgeClass: pMeta.badgeClass,
+        modelTag: recModelTag,
+        targetPrice: tp,
+        targetPriceBasis: recBasis,
+        updatedAt: updatedAt2,
+        horizonTargets: hTargets,
+        noTargetNotes,
+        hasAnyPrice,
+        stopLossPrice,
+        isLegacy: !hTargets && tp !== null,
+        isLocal: Boolean(pMeta.isLocal),
+        isAi: Boolean(pMeta.isAi),
+        isActive: false,
+        isSelectedProvider: provKey === activeProvHint
+      });
+      if (!hasAnyPrice) continue;
       alternatives.push({
         provider: provKey,
         icon: pMeta.icon,
@@ -3987,7 +4096,9 @@ ollama pull qwen2.5:7b</pre>
         modelTag: recModelTag,
         targetPrice: tp,
         targetPriceBasis: recBasis,
-        updatedAt: String(rec.updatedAt || "").trim(),
+        updatedAt: updatedAt2,
+        horizonTargets: hTargets,
+        isLegacy: !hTargets,
         isLocal: Boolean(pMeta.isLocal),
         isAi: Boolean(pMeta.isAi),
         isActive: false
@@ -3996,11 +4107,70 @@ ollama pull qwen2.5:7b</pre>
     const hasLocalRef = alternatives.some((a) => a.isLocal);
     const hasAiRef = alternatives.some((a) => a.isAi);
     const hasBothLocalAndAi = hasLocalRef && hasAiRef;
+    const fallbackHorizons = activeProvHint && byProv[activeProvHint]?.horizons || analysis.horizons || null;
+    const activeProvStopPrice = activeProvHint && byProv[activeProvHint] ? toPosPrice(byProv[activeProvHint].stopLossPrice) : null;
+    const activeStopLossMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+    const activeStopLossRef = activeProvStopPrice ? {
+      price: activeProvStopPrice,
+      provider: activeProvHint,
+      icon: activeStopLossMeta.icon,
+      shortLabel: activeStopLossMeta.shortLabel,
+      label: activeStopLossMeta.label
+    } : null;
     if (targetPrice === null) {
+      const activeProvEntry = activeProvHint ? byProv[activeProvHint] || null : null;
+      const activeProvMeta = activeProvHint ? getMetaOrFallback(activeProvHint) : null;
+      const activeProviderLabel = activeProvEntry ? String(activeProvEntry.targetPriceModelTag || activeProvEntry.modelTag || activeProvMeta.label || activeProvHint).trim() : "";
+      const rawActiveHT = activeProvEntry?.horizonTargets || analysis.horizonTargets || null;
+      const activeHorizonTargets2 = normalizeHorizonTargetsMap(rawActiveHT);
+      const activeHorizonDetails2 = buildHorizonDetails(rawActiveHT);
+      const noTargetNotes = extractNoTargetNotes(rawActiveHT);
+      const noTargetReason = String(analysis.targetPriceBasis || activeProvEntry?.targetPriceBasis || "").trim();
+      if (horizonOverride && activeHorizonTargets2 && activeHorizonTargets2[horizonOverride] && activeProvHint) {
+        const hMeta2 = HORIZON_META[horizonOverride];
+        for (const alt of alternatives) {
+          if (alt.provider === activeProvHint) alt.isActive = true;
+        }
+        for (const ref of allProviderRefs) {
+          if (ref.provider === activeProvHint) ref.isActive = true;
+        }
+        return {
+          targetPrice: activeHorizonTargets2[horizonOverride].price,
+          fromNotes,
+          sourceKey: activeProvHint,
+          activeProviderKey: activeProvHint,
+          icon: activeProvMeta.icon,
+          shortLabel: activeProvMeta.shortLabel,
+          label: activeProvMeta.label,
+          badgeClass: activeProvMeta.badgeClass,
+          modelTag: activeProviderLabel || activeProvMeta.label,
+          basis: activeHorizonTargets2[horizonOverride].basis || noTargetReason || getDefaultTargetPriceBasis(activeProvHint, activeProviderLabel),
+          updatedAt: String(activeProvEntry?.updatedAt || analysis.updatedAt || "").trim(),
+          horizonKey: horizonOverride,
+          horizonShort: hMeta2.shortLabel,
+          horizonLabel: `${hMeta2.label} · ${hMeta2.range}`,
+          activeHorizonTargets: activeHorizonTargets2,
+          activeHorizonDetails: activeHorizonDetails2,
+          activeProviderLabel,
+          noTargetReason,
+          noTargetNotes,
+          horizons: fallbackHorizons,
+          isGlobalOverride: true,
+          isLocal: Boolean(activeProvMeta.isLocal),
+          isAi: Boolean(activeProvMeta.isAi),
+          hasLocalRef,
+          hasAiRef,
+          hasBothLocalAndAi,
+          alternatives,
+          allProviderRefs,
+          activeStopLossRef
+        };
+      }
       return {
         targetPrice: null,
         fromNotes,
         sourceKey: "",
+        activeProviderKey: activeProvHint || "",
         icon: "",
         shortLabel: "",
         label: "",
@@ -4008,12 +4178,24 @@ ollama pull qwen2.5:7b</pre>
         modelTag: "",
         basis: "",
         updatedAt: String(analysis.updatedAt || "").trim(),
+        horizonKey: "",
+        horizonShort: "",
+        horizonLabel: "",
+        activeHorizonTargets: activeHorizonTargets2,
+        activeHorizonDetails: activeHorizonDetails2,
+        activeProviderLabel,
+        noTargetReason,
+        noTargetNotes,
+        horizons: fallbackHorizons,
+        isGlobalOverride: false,
         isLocal: false,
         isAi: false,
         hasLocalRef,
         hasAiRef,
         hasBothLocalAndAi,
-        alternatives
+        alternatives,
+        allProviderRefs,
+        activeStopLossRef
       };
     }
     let sourceKey = "";
@@ -4036,16 +4218,41 @@ ollama pull qwen2.5:7b</pre>
     }
     const meta = getMetaOrFallback(sourceKey);
     const matchedEntry = !NON_PROVIDER_KEYS.has(sourceKey) ? byProv[sourceKey] || null : null;
-    const modelTag = String(
+    const rawActiveHTPos = matchedEntry?.horizonTargets || analysis.horizonTargets || null;
+    const activeHorizonTargets = normalizeHorizonTargetsMap(rawActiveHTPos);
+    const activeHorizonDetails = buildHorizonDetails(rawActiveHTPos);
+    const storedHorizon = ["short", "medium", "long", "manual"].includes(analysis.targetPriceHorizon) ? analysis.targetPriceHorizon : sourceKey === "manual" ? "manual" : activeHorizonTargets ? "medium" : "legacy";
+    let horizonKey = storedHorizon;
+    let modelTag = String(
       analysis.targetPriceModelTag || matchedEntry?.targetPriceModelTag || matchedEntry?.modelTag || meta.label || ""
     ).trim();
-    const basis = String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(sourceKey, modelTag);
+    let basis = String(analysis.targetPriceBasis || matchedEntry?.targetPriceBasis || "").trim() || getDefaultTargetPriceBasis(sourceKey, modelTag);
     const updatedAt = String(
       analysis.targetPriceUpdatedAt || matchedEntry?.updatedAt || analysis.updatedAt || ""
     ).trim();
+    let isGlobalOverride = false;
+    if (horizonOverride && activeHorizonTargets && activeHorizonTargets[horizonOverride]) {
+      targetPrice = activeHorizonTargets[horizonOverride].price;
+      basis = activeHorizonTargets[horizonOverride].basis || basis;
+      horizonKey = horizonOverride;
+      isGlobalOverride = true;
+    } else if (!horizonOverride && activeHorizonTargets && ["short", "medium", "long"].includes(storedHorizon) && activeHorizonTargets[storedHorizon]) {
+      if (Math.abs(activeHorizonTargets[storedHorizon].price - targetPrice) < 1e-6) {
+        basis = activeHorizonTargets[storedHorizon].basis || basis;
+      }
+    }
+    const hMeta = HORIZON_META[horizonKey] || null;
+    const horizonShort = hMeta ? hMeta.shortLabel : horizonKey === "manual" ? "手" : "";
+    const horizonLabel = hMeta ? `${hMeta.label} · ${hMeta.range}` : horizonKey === "manual" ? "手動設定" : "舊快取 · 單一目標";
+    const horizons = matchedEntry?.horizons || fallbackHorizons || null;
     for (const alt of alternatives) {
-      if (alt.provider === sourceKey && Math.abs(alt.targetPrice - targetPrice) < 1e-6) {
+      if (alt.provider === sourceKey) {
         alt.isActive = true;
+      }
+    }
+    for (const ref of allProviderRefs) {
+      if (ref.provider === sourceKey) {
+        ref.isActive = true;
       }
     }
     return {
@@ -4059,12 +4266,21 @@ ollama pull qwen2.5:7b</pre>
       modelTag,
       basis,
       updatedAt,
+      horizonKey,
+      horizonShort,
+      horizonLabel,
+      activeHorizonTargets,
+      activeHorizonDetails,
+      horizons,
+      isGlobalOverride,
       isLocal: Boolean(meta.isLocal),
       isAi: Boolean(meta.isAi),
       hasLocalRef,
       hasAiRef,
       hasBothLocalAndAi,
-      alternatives
+      alternatives,
+      allProviderRefs,
+      activeStopLossRef
     };
   }
 
@@ -4088,6 +4304,100 @@ ollama pull qwen2.5:7b</pre>
     const parts = String(iso || "").split("-").map(Number);
     if (parts.length !== 3 || parts.some(isNaN)) return null;
     return Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 864e5);
+  }
+  var BOND_ETF_EXEMPT_END = "2036-12-31";
+  var ACTIVE_BOND_ETF_EXEMPT_START = "2027-01-01";
+  function isEtfCategory(category = "", code = "") {
+    const cat = String(category || "").trim().toUpperCase();
+    const c = String(code || "").trim().toUpperCase();
+    return cat.includes("ETF") || c.startsWith("00");
+  }
+  function classifyTwTaxInstrument({ code = "", name = "", category = "" } = {}) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim();
+    const cat = String(category || "").trim();
+    const combined = `${cat} ${n}`;
+    const isEtf = isEtfCategory(cat, c);
+    if (/^00\d{3,4}[LR]$/.test(c) || cat === "槓反ETF" || /(正\s*2|反\s*1|槓桿|反向)/i.test(combined)) {
+      return "leveraged_etf";
+    }
+    const isConvertibleOrBalanced = /(可轉債|平衡|多重資產|股債)/i.test(combined);
+    const hasBondKeyword = /(債|美債|公債|投資級|非投等|金融債|公司債|市政債|短債|長債|國庫券)/i.test(combined);
+    if (/^00\d{3,4}D$/.test(c) || cat === "主動債券ETF" || isEtf && /主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced) {
+      return "active_bond_etf";
+    }
+    if (/^00\d{3,4}B$/.test(c) || /^(債券ETF|公司債|金融債|債券|公司債\/金融債)$/i.test(cat) || isEtf && !/主動/i.test(combined) && hasBondKeyword && !isConvertibleOrBalanced) {
+      return "bond_etf";
+    }
+    if (isEtf) {
+      return "etf";
+    }
+    return "stock";
+  }
+  function resolveTwSecuritiesTaxRate({
+    code = "",
+    name = "",
+    category = "個股",
+    tradeDate = "",
+    isDayTrade = false,
+    creditSell = false
+  } = {}) {
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tradeDate || "").trim()) ? String(tradeDate).trim() : todayLocalISO();
+    const kind = classifyTwTaxInstrument({ code, name, category });
+    if (kind === "leveraged_etf") {
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "槓桿／反向 ETF 不適用免稅（0.1%）"
+      };
+    }
+    if (kind === "active_bond_etf") {
+      if (dateStr >= ACTIVE_BOND_ETF_EXEMPT_START && dateStr <= BOND_ETF_EXEMPT_END) {
+        return {
+          rate: 0,
+          kind,
+          reason: "主動式債券 ETF 2027/1/1～2036/12/31 免徵證交稅（0%）"
+        };
+      }
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "主動式債券 ETF（2026/12/31 前或屆期後課 0.1%）"
+      };
+    }
+    if (kind === "bond_etf") {
+      if (dateStr <= BOND_ETF_EXEMPT_END) {
+        return {
+          rate: 0,
+          kind,
+          reason: "公司債／金融債／被動式債券 ETF 免徵證交稅至 2036/12/31（0%）"
+        };
+      }
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "債券 ETF 免稅期後適用 0.1%"
+      };
+    }
+    if (kind === "etf") {
+      return {
+        rate: 1e-3,
+        kind,
+        reason: "一般 ETF 固定 0.1%（不因當沖升至 0.15%）"
+      };
+    }
+    if (isDayTrade && !creditSell) {
+      return {
+        rate: 15e-4,
+        kind,
+        reason: "個股現股當沖減半稅率 0.15%"
+      };
+    }
+    return {
+      rate: 3e-3,
+      kind,
+      reason: creditSell ? "信用賣出固定 0.3%" : "一般個股證交稅 0.3%"
+    };
   }
   function calcTwFee(gross, disc, minF) {
     const feeBefore = gross * 1425e-6;
@@ -4492,13 +4802,20 @@ ollama pull qwen2.5:7b</pre>
       }
       return Math.round(total);
     }
-    function estimateEquityAtPrice(price, isEtf, todayISO = null, feeOpts = null) {
+    function estimateEquityAtPrice(price, stockOrIsEtf, todayISO = null, feeOpts = null) {
       const px = Number(price) || 0;
       const optDisc = feeOpts && Number(feeOpts.discount) > 0 ? Number(feeOpts.discount) : null;
       const optMinF = feeOpts && feeOpts.minFee !== void 0 && feeOpts.minFee !== null && feeOpts.minFee !== "" && Number(feeOpts.minFee) >= 0 ? Number(feeOpts.minFee) : null;
       const effDisc = optDisc ?? (state.lastFeeDiscount > 0 ? state.lastFeeDiscount : 0.18);
       const effMinFee = optMinF ?? (state.lastMinFee !== null && state.lastMinFee >= 0 ? state.lastMinFee : 20);
-      const taxRate = isEtf ? 1e-3 : 3e-3;
+      const taxRate = stockOrIsEtf && typeof stockOrIsEtf === "object" ? resolveTwSecuritiesTaxRate({
+        code: stockOrIsEtf.code,
+        name: stockOrIsEtf.name,
+        category: stockOrIsEtf.category,
+        tradeDate: todayISO || todayLocalISO(),
+        isDayTrade: false,
+        creditSell: false
+      }).rate : stockOrIsEtf ? 1e-3 : 3e-3;
       let spotGross = 0;
       let spotLiq = 0;
       let spotEstFeeBefore = 0;
@@ -4789,8 +5106,7 @@ ollama pull qwen2.5:7b</pre>
       }
     }
     const currentPrice = Number(stock.currentPrice) || 0;
-    const isEtf = stock.category === "ETF" || String(stock.code || "").startsWith("00");
-    const eq = machine.estimateEquityAtPrice(currentPrice, isEtf, todayISO);
+    const eq = machine.estimateEquityAtPrice(currentPrice, stock, todayISO);
     const longShares = st.spotShares + st.marginShares;
     const hasPosition = longShares > 0 || st.shortShares > 0;
     if (hasPosition && currentPrice > 0) {
@@ -5241,12 +5557,20 @@ ollama pull qwen2.5:7b</pre>
   var codeMap = /* @__PURE__ */ new Map();
   var nameMap = /* @__PURE__ */ new Map();
   var allEntries = [];
+  function inferEtfLabel(code, fallbackCat = "ETF") {
+    const c = String(code || "").trim().toUpperCase();
+    if (/^00\d{3,4}[LR]$/.test(c)) return "槓反ETF";
+    if (/^00\d{3,4}D$/.test(c)) return "主動債券ETF";
+    if (/^00\d{3,4}B$/.test(c)) return "債券ETF";
+    return fallbackCat || (c.startsWith("00") ? "ETF" : "個股");
+  }
   function addEntry(entry, overwrite = false) {
     const code = String(entry && entry.code || "").trim().toUpperCase();
     const name = String(entry && entry.name || "").trim().replace(/\|/g, "");
     if (!code || !name) return;
     const market = entry.market === "TPEx" ? "TPEx" : "TWSE";
-    const category = entry.category || (code.startsWith("00") ? "ETF" : "個股");
+    const rawCat = entry.category || "";
+    const category = rawCat && rawCat !== "ETF" ? rawCat : inferEtfLabel(code, rawCat || (code.startsWith("00") ? "ETF" : "個股"));
     const norm = { code, name, market, category };
     if (codeMap.has(code)) {
       if (!overwrite) return;
@@ -5421,7 +5745,7 @@ ollama pull qwen2.5:7b</pre>
   var DT_TEMPLATE_HEADERS = ["交易日期", "股票代號", "股名", "當沖淨損益", "已含於個股明細", "備註"];
   function csvCell(v) {
     let s = String(v ?? "");
-    if (/^[\t\r ]*[=+\-@]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
+    if (/^[\t\r\n ]*[=+\-@|]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s.trim())) {
       s = "'" + s;
     }
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -7196,8 +7520,27 @@ ${aiSum}
         </div>
       `;
       }
+      const isDemo = Boolean(bkpStatus.isDemo || globalThis.TWStockDemo && typeof globalThis.TWStockDemo.isActive === "function" && globalThis.TWStockDemo.isActive());
+      const safeBadge = document.querySelector("#twDockBackupModal .dock-safe-badge");
+      if (safeBadge) {
+        if (isDemo) {
+          safeBadge.classList.add("is-demo-warn");
+          safeBadge.textContent = "⚠ 目前為公開示範環境（明文暫存於分頁 sessionStorage，關閉分頁即清除），請勿匯入真實個人帳務";
+        } else {
+          safeBadge.classList.remove("is-demo-warn");
+          safeBadge.textContent = "🔒 純本機加密處理，所有備份與匯出皆不會上傳至任何伺服器";
+        }
+      }
+      const restoreInp = document.getElementById("twDockInputRestoreJson");
+      const restoreLbl = restoreInp ? restoreInp.closest("label") : null;
+      if (restoreInp) restoreInp.disabled = isDemo;
+      if (restoreLbl) {
+        restoreLbl.classList.toggle("opacity-50", isDemo);
+        restoreLbl.classList.toggle("pointer-events-none", isDemo);
+        restoreLbl.title = isDemo ? "線上示範環境停用備份還原，避免誤上傳真實個人帳務" : "";
+      }
       const encBtn = document.getElementById("twDockBtnExportEnc");
-      if (encBtn) encBtn.disabled = !unlocked || typeof v?.exportEncryptedBackup !== "function";
+      if (encBtn) encBtn.disabled = isDemo || !unlocked || typeof v?.exportEncryptedBackup !== "function";
       const autoEnabled = Boolean(bkpStatus.autoBackupEnabled);
       const needsPerm = Boolean(bkpStatus.autoBackupNeedsPerm);
       const badge = document.getElementById("twDockAutoSyncBadge");
@@ -7216,27 +7559,29 @@ ${aiSum}
       const bindBtn = document.getElementById("twDockBtnBindAutoBackup");
       if (bindBtn) {
         bindBtn.textContent = autoEnabled ? "🔗 更換綁定檔" : "🔗 綁定自動同步檔";
-        bindBtn.disabled = !unlocked || !hasFileApi || typeof v?.bindAutoBackupFile !== "function";
-        bindBtn.title = hasFileApi ? "選擇本機或雲端同步資料夾內的 .vault.enc 檔" : "此瀏覽器不支援直接覆寫檔案，請使用一鍵下載 .vault.enc";
+        bindBtn.disabled = isDemo || !unlocked || !hasFileApi || typeof v?.bindAutoBackupFile !== "function";
+        bindBtn.title = isDemo ? "線上示範環境已停用自動同步綁定" : hasFileApi ? "選擇本機或雲端同步資料夾內的 .vault.enc 檔" : "此瀏覽器不支援直接覆寫檔案，請使用一鍵下載 .vault.enc";
       }
       const reauthBtn = document.getElementById("twDockBtnReauthAutoBackup");
       if (reauthBtn) {
-        reauthBtn.classList.toggle("hidden", !(autoEnabled && needsPerm));
-        reauthBtn.disabled = !unlocked || typeof v?.reauthAutoBackup !== "function";
+        reauthBtn.classList.toggle("hidden", isDemo || !(autoEnabled && needsPerm));
+        reauthBtn.disabled = isDemo || !unlocked || typeof v?.reauthAutoBackup !== "function";
       }
       const syncNowBtn = document.getElementById("twDockBtnSyncAutoBackupNow");
       if (syncNowBtn) {
-        syncNowBtn.classList.toggle("hidden", !autoEnabled);
-        syncNowBtn.disabled = !unlocked || typeof v?.syncAutoBackupNow !== "function";
+        syncNowBtn.classList.toggle("hidden", isDemo || !autoEnabled);
+        syncNowBtn.disabled = isDemo || !unlocked || typeof v?.syncAutoBackupNow !== "function";
       }
       const unbindBtn = document.getElementById("twDockBtnUnbindAutoBackup");
       if (unbindBtn) {
-        unbindBtn.classList.toggle("hidden", !autoEnabled);
-        unbindBtn.disabled = !unlocked || typeof v?.unbindAutoBackup !== "function";
+        unbindBtn.classList.toggle("hidden", isDemo || !autoEnabled);
+        unbindBtn.disabled = isDemo || !unlocked || typeof v?.unbindAutoBackup !== "function";
       }
       const hint = document.getElementById("twDockSyncPathHint");
       if (hint) {
-        if (autoEnabled) {
+        if (isDemo) {
+          hint.textContent = "線上示範環境已停用 .vault.enc 加密備份、自動同步與備份提醒（下載離線正式版後即可使用完整加密備份）。";
+        } else if (autoEnabled) {
           const errSuffix = bkpStatus.autoBackupLastErr ? ` — ${bkpStatus.autoBackupLastErr}` : "";
           hint.textContent = `目前自動同步目標檔：${bkpStatus.autoBackupFileName || ".vault.enc"}${needsPerm ? "（待重新授權）" : "（同步中）"}${errSuffix}`;
         } else if (!hasFileApi) {
@@ -7254,7 +7599,18 @@ ${aiSum}
       const remindDisabled = Boolean(bkpStatus.remindDisabled);
       if (disChk) disChk.checked = remindDisabled;
       if (ackChk) ackChk.checked = remindDisabled;
-      syncDockRemindControls();
+      if (isDemo) {
+        if (disChk) disChk.disabled = true;
+        if (ackChk) ackChk.disabled = true;
+        if (daysInp) daysInp.disabled = true;
+        if (chgInp) chgInp.disabled = true;
+        const savePrefsBtn = document.getElementById("twDockBtnSaveBackupPrefs");
+        if (savePrefsBtn) savePrefsBtn.disabled = true;
+      } else {
+        if (disChk) disChk.disabled = false;
+        if (ackChk) ackChk.disabled = false;
+        syncDockRemindControls();
+      }
     }
     function refreshStyleModal() {
       const prefs = getUiPrefs();

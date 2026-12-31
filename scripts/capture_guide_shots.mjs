@@ -208,18 +208,20 @@ async function main() {
     totalBytes += await capture(cdp, '01-portfolio-dashboard.webp');
     await clearCallouts(cdp);
 
-    // 2. 股票總表
+    // 2. 股票總表（拉高視口至 1280×920，完整露出目標價視角列、三期燈號與 tfoot 小計且不被 Dock 遮擋）
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 920, deviceScaleFactor: 1, mobile: false });
     await cdp.evalJS(`document.querySelector('.main-tab[data-tab="stocks"]')?.click()`);
     await sleep(500);
     await applyCallouts(cdp, [
       { num: 1, selector: '#btnFilterHolding' },
-      { num: 2, selector: '#stockTableBody' },
+      { num: 2, selector: '#tab-stocks table' },
       { num: 3, selector: '#btnOpenDivInferFromStocks' },
     ]);
     totalBytes += await capture(cdp, '02-portfolio-stocks.webp');
     await clearCallouts(cdp);
 
-    // 3. 新增交易與批次匯入
+    // 3. 新增交易與批次匯入（恢復 1280×780）
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 780, deviceScaleFactor: 1, mobile: false });
     await cdp.evalJS(`(() => { document.querySelector('.main-tab[data-tab="ledger"]')?.click(); setTimeout(() => document.getElementById('btnTxModeBatch')?.click(), 120); })()`);
     await sleep(550);
     await applyCallouts(cdp, [

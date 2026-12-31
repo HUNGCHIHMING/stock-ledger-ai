@@ -64,6 +64,12 @@ function copyDirRecursive(srcDir, dstDir) {
 
 function transformHtmlForDemo(rawHtml, pageName) {
   let html = rawHtml;
+  const cspConnectRe = /connect-src\s+[^;]+;/i;
+  if (!cspConnectRe.test(html)) {
+    throw new Error(`${pageName} missing CSP connect-src directive`);
+  }
+  html = html.replace(cspConnectRe, "connect-src 'none';");
+  html = html.replace(/<html(\s|>)/i, '<html data-demo="1"$1');
   const vaultTag = '<script defer src="js/vault.bundle.js"></script>';
   if (!html.includes(vaultTag)) {
     throw new Error(`${pageName} missing expected script tag: ${vaultTag}`);
