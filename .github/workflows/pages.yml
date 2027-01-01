@@ -3,10 +3,15 @@ name: Deploy Online Demo to GitHub Pages
 on:
   push:
     branches: [main]
-  schedule:
-    # 週一至週五台灣時間 18:00（UTC 10:00）觸發；由前置 check job 確認台股當日有開盤才建置部署（零 git commit）
-    - cron: '0 10 * * 1-5'
   workflow_dispatch:
+    # 支援外部排程（如 cron-job.org 週一至週五台灣時間 18:00 POST 觸發）與手動觸發
+    # 預設由前置 check job 確認台股當日有開盤才建置部署（零 git commit）；手動強制部署可取消勾選或傳入 false
+    inputs:
+      check_trading_day:
+        description: '先檢查今日（台灣時間）是否為台股開盤日，休市則略過部署（取消勾選可強制部署）'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -24,35 +29,41 @@ jobs:
     outputs:
       should_deploy: ${{ steps.decide.outputs.should_deploy }}
     steps:
-      - name: Checkout repository (schedule only)
-        if: github.event_name == 'schedule'
+      - name: Checkout repository (trading day check)
+        if: github.event_name == 'workflow_dispatch' && inputs.check_trading_day == true
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: |
             scripts/check_twse_trading_day.mjs
           sparse-checkout-cone-mode: false
 
-      - name: Setup Node.js (schedule only)
-        if: github.event_name == 'schedule'
+      - name: Setup Node.js (trading day check)
+        if: github.event_name == 'workflow_dispatch' && inputs.check_trading_day == true
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
       - name: Detect TWSE trading day
         id: trading_day
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch' && inputs.check_trading_day == true
         run: node scripts/check_twse_trading_day.mjs
 
       - name: Decide whether to deploy
         id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECK_TRADING_DAY: ${{ inputs.check_trading_day }}
+          IS_TRADING_DAY: ${{ steps.trading_day.outputs.is_trading_day }}
         run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ steps.trading_day.outputs.is_trading_day }}" = "true" ]; then
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$CHECK_TRADING_DAY" != "true" ]; then
+            SHOULD_DEPLOY="true"
+          elif [ "$IS_TRADING_DAY" = "true" ]; then
+            SHOULD_DEPLOY="true"
           else
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            SHOULD_DEPLOY="false"
           fi
+          echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
+          echo "[pages/check] event=$EVENT_NAME check_trading_day=$CHECK_TRADING_DAY is_trading_day=$IS_TRADING_DAY -> should_deploy=$SHOULD_DEPLOY"
 
   build:
     name: Build Demo Site
